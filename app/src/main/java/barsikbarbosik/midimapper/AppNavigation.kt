@@ -38,6 +38,7 @@ import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.runtime.Composable
@@ -84,27 +85,29 @@ data class KnobPage(
     var knobSettings: List<KnobSettings>
 )
 
+const val KNOBS_PER_PAGE = 20
+
+fun defaultKnobSettings(index: Int, name: String = "Knob ${index + 1}") = KnobSettings(
+    name = name,
+    minValue = 0,
+    maxValue = 127,
+    sysex = "",
+    offset = 0,
+    cc = null,
+    color = Color.Gray.toArgb().toLong()
+)
+
+fun defaultKnobPage(pageNumber: Int) = KnobPage(
+    name = "User Page $pageNumber",
+    knobSettings = List(KNOBS_PER_PAGE) { defaultKnobSettings(it) }
+)
+
 @Serializable
 data class MidiConfig(
     var configName: String = "Default",
     var selectedSourceDeviceName: String? = null,
     var selectedTargetDeviceName: String? = null,
-    var pages: List<KnobPage> = listOf(
-        KnobPage(
-            name = "User Page 1",
-            knobSettings = List(20) { index ->
-                KnobSettings(
-                    "Knob ${index + 1}",
-                    0,
-                    127,
-                    "",
-                    0,
-                    null,
-                    color = Color.Gray.toArgb().toLong()
-                )
-            }
-        )
-    )
+    var pages: List<KnobPage> = listOf(defaultKnobPage(1))
 )
 
 
@@ -121,6 +124,8 @@ fun AppNavigation(
     val learnedCc by midiViewModel.learnedCc.collectAsState()
     val knobValues by midiViewModel.knobValues.collectAsState()
     val connectionStatus by midiViewModel.connectionStatus.collectAsState()
+    val reverseRouting by midiViewModel.reverseRouting.collectAsState()
+    val connectionError by midiViewModel.connectionError.collectAsState()
     val receivedMidiMessages by midiViewModel.receivedMidiMessages.collectAsState()
 
     NavHost(navController = navController, startDestination = "main", modifier = modifier) {
@@ -132,6 +137,9 @@ fun AppNavigation(
                 connectionStatus = connectionStatus,
                 onConnect = midiViewModel::connect,
                 onDisconnect = { midiViewModel.disconnect() },
+                reverseRouting = reverseRouting,
+                connectionError = connectionError,
+                onReverseRoutingChange = midiViewModel::setReverseRouting,
                 navController = navController,
                 midiConfig = midiConfig,
                 onConfigNameChange = { midiViewModel.updateConfigName(it) },
@@ -185,24 +193,8 @@ fun AppNavigation(
                     knobSetting = midiConfig.pages.getOrNull(pageIndex)?.knobSettings?.getOrElse(
                         knobIndex
                     ) {
-                        KnobSettings(
-                            "",
-                            0,
-                            127,
-                            "",
-                            0,
-                            null,
-                            color = Color.Gray.toArgb().toLong()
-                        )
-                    } ?: KnobSettings(
-                        "",
-                        0,
-                        127,
-                        "",
-                        0,
-                        null,
-                        color = Color.Gray.toArgb().toLong()
-                    ),
+                        defaultKnobSettings(0, name = "")
+                    } ?: defaultKnobSettings(0, name = ""),
                     onSave = { newSettings ->
                         midiViewModel.updateKnobSetting(pageIndex, knobIndex, newSettings)
                     },
@@ -223,6 +215,9 @@ fun MainScreen(
     connectionStatus: String,
     onConnect: (MidiDeviceInfo, MidiDeviceInfo) -> Unit,
     onDisconnect: () -> Unit,
+    reverseRouting: Boolean,
+    connectionError: String?,
+    onReverseRoutingChange: (Boolean) -> Unit,
     navController: NavController,
     midiConfig: MidiConfig,
     onConfigNameChange: (String) -> Unit,
@@ -313,6 +308,17 @@ fun MainScreen(
                 "MIDI Connection",
                 style = MaterialTheme.typography.titleMedium
             )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "Reverse routing (target \u2192 source)",
+                    modifier = Modifier.weight(1f)
+                )
+                Switch(checked = reverseRouting, onCheckedChange = onReverseRoutingChange)
+            }
 
             if (isConnected) {
                 Text(
@@ -439,6 +445,9 @@ fun MainScreen(
                     Icon(Icons.Filled.Link, contentDescription = "Connect")
                     Spacer(Modifier.size(ButtonDefaults.IconSpacing))
                     Text("Connect")
+                }
+                if (connectionError != null) {
+                    Text(connectionError, color = MaterialTheme.colorScheme.error)
                 }
             }
 

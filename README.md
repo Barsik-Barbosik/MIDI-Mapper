@@ -7,7 +7,7 @@ Android app that works as a MIDI host and bridge. It allows intercepting incomin
 *   **MIDI Host & Bridge:** Connect to MIDI devices and route messages between them.
 *   **CC to SysEx Conversion:** Intercept incoming MIDI CC messages and send custom SysEx messages instead.
 *   **MIDI Learn:** Easily map a hardware control (knob/slider) to the app.
-*   **Customizable SysEx:** Define your own SysEx message format, using `%V` as a placeholder for the value.
+*   **Customizable SysEx:** Define your own SysEx message format, using `vv` as a placeholder for the value.
 *   **On-Screen Control:** Use a virtual knob to send messages without a hardware controller.
 
 ## Status
@@ -25,7 +25,7 @@ Supported Android version: 6.0 (Marshmallow) and above.
 5.  Select the source and target devices from the dropdown menus.
 6.  Click "Connect".
 7.  Click "Learn CC" and move a knob/slider on your source device to map it.
-8.  (Optional) Customize the SysEx message. `%V` will be replaced with the knob's value (0-127).
+8.  (Optional) Customize the SysEx message. `vv` will be replaced with the knob's value (0-127).
 9.  Move the mapped control on your source device or use the on-screen knob to send SysEx messages to your target device.
 
 ## Building from Source

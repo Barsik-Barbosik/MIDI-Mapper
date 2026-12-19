@@ -1,6 +1,7 @@
 package barsikbarbosik.midimapper
 
 import android.content.Context
+import android.media.midi.MidiDevice
 import android.media.midi.MidiDeviceInfo
 import android.media.midi.MidiInputPort
 import android.media.midi.MidiManager
@@ -46,8 +47,20 @@ class MidiViewModel(private val context: Context) : ViewModel() {
     private val _receivedMidiMessages = MutableStateFlow<List<String>>(emptyList())
     val receivedMidiMessages: StateFlow<List<String>> = _receivedMidiMessages.asStateFlow()
 
+    private val _connectionError = MutableStateFlow<String?>(null)
+    val connectionError: StateFlow<String?> = _connectionError.asStateFlow()
+
+    private val _reverseRouting = MutableStateFlow(false)
+    val reverseRouting: StateFlow<Boolean> = _reverseRouting.asStateFlow()
+
     private var sourceOutputPort: MidiOutputPort? = null
     private var targetInputPort: MidiInputPort? = null
+    private var sourceInputPort: MidiInputPort? = null   // reverse path: target -> source
+    private var targetOutputPort: MidiOutputPort? = null // reverse path: target -> source
+    private var sourceMidiDevice: MidiDevice? = null
+    private var targetMidiDevice: MidiDevice? = null
+    private var connectedIds: Pair<Int, Int> = -1 to -1 // MidiDeviceInfo ids of source / target in use
+    private var connectionId = 0 // bumped on every connect/disconnect: late open callbacks of an old connection are discarded
     @Volatile
     private var ignoringMidi = false
 
@@ -127,6 +140,31 @@ class MidiViewModel(private val context: Context) : ViewModel() {
         }
     }
 
+    /** Plain pass-through from target to source (no mapping), active only when reverse routing is on. */
+    private val reverseReceiver: MidiReceiver = object : MidiReceiver() {
+        override fun onSend(msg: ByteArray, offset: Int, count: Int, timestamp: Long) {
+            if (ignoringMidi || !_reverseRouting.value) return
+            logMessage("T>S", msg, offset, count)
+            try {
+                sourceInputPort?.send(msg, offset, count, timestamp)
+            } catch (e: java.io.IOException) {
+                e.printStackTrace()
+            }
+        }
+    }
+
+    private fun logMessage(prefix: String, msg: ByteArray, offset: Int, count: Int) {
+        val text = prefix + " " + msg.sliceArray(offset until offset + count)
+            .joinToString(" ") { "%02X".format(it) }
+        viewModelScope.launch {
+            _receivedMidiMessages.value = (_receivedMidiMessages.value + text).takeLast(5)
+        }
+    }
+
+    fun setReverseRouting(enabled: Boolean) {
+        _reverseRouting.value = enabled
+    }
+
     init {
         wakeLock = powerManager.newWakeLock(PowerManager.SCREEN_DIM_WAKE_LOCK, "MidiMapper::MidiWakeLock") // Initialized WakeLock
 
@@ -139,6 +177,8 @@ class MidiViewModel(private val context: Context) : ViewModel() {
 
             override fun onDeviceRemoved(device: MidiDeviceInfo) {
                 _devices.value = midiManager.devices.toList()
+                // an unplugged device that is in use: release everything
+                if (device.id == connectedIds.first || device.id == connectedIds.second) disconnect()
             }
         }, null)
 
@@ -147,13 +187,56 @@ class MidiViewModel(private val context: Context) : ViewModel() {
         }
     }
 
-    fun connect(sourceDevice: MidiDeviceInfo, targetDevice: MidiDeviceInfo) {
+    /** USB device names carry a per-plug counter ("... Series#645 MIDI 1.0"): drop it so a replugged device matches. */
+    private fun stableName(info: MidiDeviceInfo): String =
+        stableName(info.properties.getString(MidiDeviceInfo.PROPERTY_NAME))
+
+    private fun stableName(name: String?): String =
+        (name ?: "").replace(Regex("#\\d+"), "")
+
+    /** The selected MidiDeviceInfo can be stale (device replugged: new id). Find the live one. */
+    private fun resolveDevice(info: MidiDeviceInfo): MidiDeviceInfo? {
+        val live = midiManager.devices
+        return live.firstOrNull { it.id == info.id }
+            ?: live.firstOrNull { stableName(it) == stableName(info) }
+    }
+
+    fun connect(sourceInfo: MidiDeviceInfo, targetInfo: MidiDeviceInfo) {
+        disconnect() // release anything left from an earlier connection
+        _devices.value = midiManager.devices.toList()
+        val sourceDevice = resolveDevice(sourceInfo)
+        val targetDevice = resolveDevice(targetInfo)
+        if (sourceDevice == null || targetDevice == null) {
+            _connectionError.value = "Device not found (unplugged?). Select it again."
+            return
+        }
+        _selectedSourceDevice.value = sourceDevice
+        _selectedTargetDevice.value = targetDevice
+        _connectionError.value = null
+        try {
+            openConnection(sourceDevice, targetDevice)
+        } catch (e: Exception) {
+            e.printStackTrace()
+            disconnect()
+            _connectionError.value = "Connect failed: ${e.message}"
+        }
+    }
+
+    private fun openConnection(sourceDevice: MidiDeviceInfo, targetDevice: MidiDeviceInfo) {
         ignoringMidi = true
+        connectedIds = sourceDevice.id to targetDevice.id
+        val id = connectionId
         val sourcePort = sourceDevice.ports.first { it.type == MidiDeviceInfo.PortInfo.TYPE_OUTPUT }
         midiManager.openDevice(sourceDevice, { device ->
+            if (device == null || id != connectionId) { device?.close(); return@openDevice }
+            sourceMidiDevice = device
             sourceOutputPort = device.openOutputPort(sourcePort.portNumber)
             val framer = MidiFramer(messageReceiver)
             sourceOutputPort?.connect(framer)
+            // Optional reverse path: source needs an input port (not all devices have one)
+            sourceInputPort = sourceDevice.ports
+                .firstOrNull { it.type == MidiDeviceInfo.PortInfo.TYPE_INPUT }
+                ?.let { device.openInputPort(it.portNumber) }
             _connectionStatus.value =
                 "Connected source:\n${sourceDevice.properties.getString(MidiDeviceInfo.PROPERTY_NAME)}\nConnected target:\n${
                     targetDevice.properties.getString(MidiDeviceInfo.PROPERTY_NAME)
@@ -162,7 +245,14 @@ class MidiViewModel(private val context: Context) : ViewModel() {
 
         val targetPort = targetDevice.ports.first { it.type == MidiDeviceInfo.PortInfo.TYPE_INPUT }
         midiManager.openDevice(targetDevice, { device ->
+            if (device == null || id != connectionId) { device?.close(); return@openDevice }
+            targetMidiDevice = device
             targetInputPort = device.openInputPort(targetPort.portNumber)
+            // Optional reverse path: target needs an output port
+            targetOutputPort = targetDevice.ports
+                .firstOrNull { it.type == MidiDeviceInfo.PortInfo.TYPE_OUTPUT }
+                ?.let { device.openOutputPort(it.portNumber) }
+            targetOutputPort?.connect(MidiFramer(reverseReceiver))
         }, null)
 
         if (!wakeLock.isHeld) { // Acquire WakeLock on connect
@@ -176,10 +266,21 @@ class MidiViewModel(private val context: Context) : ViewModel() {
     }
 
     fun disconnect() {
+        connectionId++
+        connectedIds = -1 to -1
         sourceOutputPort?.close()
         targetInputPort?.close()
+        sourceInputPort?.close()
+        targetOutputPort?.close()
+        // close the devices too, so the USB connections are really released
+        sourceMidiDevice?.close()
+        targetMidiDevice?.close()
+        sourceMidiDevice = null
+        targetMidiDevice = null
         sourceOutputPort = null
         targetInputPort = null
+        sourceInputPort = null
+        targetOutputPort = null
         _connectionStatus.value = "Not Connected"
         if (wakeLock.isHeld) { // Release WakeLock on disconnect
             wakeLock.release()
@@ -207,19 +308,7 @@ class MidiViewModel(private val context: Context) : ViewModel() {
 
     fun addPage() {
         val currentConfig = _midiConfig.value
-        val newPage = KnobPage(
-            name = "User Page ${currentConfig.pages.size + 1}",
-            knobSettings = List(20) { index ->
-                KnobSettings(
-                    "Knob ${index + 1}",
-                    0,
-                    127,
-                    "",
-                    0,
-                    null
-                )
-            }
-        )
+        val newPage = defaultKnobPage(currentConfig.pages.size + 1)
         _midiConfig.value = currentConfig.copy(pages = currentConfig.pages + newPage)
         updateKnobValues()
     }
@@ -245,13 +334,9 @@ class MidiViewModel(private val context: Context) : ViewModel() {
         }
 
         if (knobSetting == null) return
-        val sysexString = knobSetting.sysex
-        if (sysexString.isNotBlank()) {
-            // Simple placeholder replacement
-            val finalSysexString = sysexString.replace("vv", "%02x".format(value))
-            val sysexBytes = finalSysexString.split(" ").map { it.toInt(16).toByte() }.toByteArray()
-            targetInputPort?.send(sysexBytes, 0, sysexBytes.size)
-        }
+        val sysexBytes = SysexParser.build(knobSetting.sysex, value.coerceIn(knobSetting.minValue, knobSetting.maxValue))
+            ?: return
+        targetInputPort?.send(sysexBytes, 0, sysexBytes.size)
     }
 
     fun loadMidiConfig(configName: String) {
@@ -259,10 +344,12 @@ class MidiViewModel(private val context: Context) : ViewModel() {
         _midiConfig.value = loadedConfig
 
         _selectedSourceDevice.value = _devices.value.find { device ->
-            device.properties.getString(MidiDeviceInfo.PROPERTY_NAME) == loadedConfig.selectedSourceDeviceName
+            loadedConfig.selectedSourceDeviceName != null &&
+                stableName(device) == stableName(loadedConfig.selectedSourceDeviceName)
         }
         _selectedTargetDevice.value = _devices.value.find { device ->
-            device.properties.getString(MidiDeviceInfo.PROPERTY_NAME) == loadedConfig.selectedTargetDeviceName
+            loadedConfig.selectedTargetDeviceName != null &&
+                stableName(device) == stableName(loadedConfig.selectedTargetDeviceName)
         }
         updateKnobValues()
     }

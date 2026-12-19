@@ -23,9 +23,19 @@ class MidiFramer(private val receiver: MidiReceiver) : MidiReceiver() {
                 // -----------------------------
                 // STATUS BYTE
                 // -----------------------------
+                b == 0xF7 -> { // End of SysEx
+                    if (runningStatus == 0xF0 && pos < buffer.size) {
+                        buffer[pos++] = b.toByte()
+                        sendSysEx(pos, timestamp)
+                    }
+                    pos = 0
+                    runningStatus = 0
+                }
+
                 b and 0x80 != 0 -> {
                     runningStatus = b
                     pos = 0
+                    if (b == 0xF0) buffer[pos++] = b.toByte() // keep F0 as first SysEx byte
                 }
 
                 // -----------------------------
@@ -36,6 +46,12 @@ class MidiFramer(private val receiver: MidiReceiver) : MidiReceiver() {
                 }
 
                 else -> {
+                    if (pos >= buffer.size - 1) {
+                        // Overflow (e.g. unterminated SysEx): drop the message and resync
+                        pos = 0
+                        runningStatus = 0
+                        continue
+                    }
                     buffer[pos++] = b.toByte()
 
                     val needed = when (runningStatus) {
@@ -50,16 +66,7 @@ class MidiFramer(private val receiver: MidiReceiver) : MidiReceiver() {
                         0xF2 -> 2 // Song Position
                         0xF3 -> 1 // Song Select
                         0xF6 -> 0 // Tune Request (no data)
-                        0xF0 -> { // SysEx Start
-                            // SYS EX: keep collecting until F7
-                            if (b == 0xF7) {
-                                buffer[pos++] = b.toByte()
-                                sendSysEx(pos, timestamp)
-                                pos = 0
-                                runningStatus = 0
-                            }
-                            continue
-                        }
+                        0xF0 -> continue // SysEx data: keep collecting until F7
 
                         else -> 0 // unsupported system
                     }

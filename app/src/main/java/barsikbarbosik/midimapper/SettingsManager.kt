@@ -66,21 +66,7 @@ object SettingsManager {
     private fun defaultConfig(configName: String): MidiConfig {
         return MidiConfig(
             configName = configName,
-            pages = listOf(
-                KnobPage(
-                    name = "User Page 1",
-                    knobSettings = List(20) { i ->
-                        KnobSettings(
-                            "Knob ${i + 1}",
-                            0,
-                            127,
-                            "",
-                            0,
-                            null
-                        )
-                    }
-                )
-            )
+            pages = listOf(defaultKnobPage(1))
         )
     }
 }
