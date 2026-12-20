@@ -8,6 +8,9 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 
@@ -20,7 +23,12 @@ private val DarkColorScheme = darkColorScheme(
 private val LightColorScheme = lightColorScheme(
     primary = MidiGreen,
     secondary = TealGrey40,
-    tertiary = Pink40
+    tertiary = Pink40,
+    // teal-tinted containers instead of Material's default lilac (status card, hint banner)
+    secondaryContainer = Color(0xFFD5EFEA),
+    onSecondaryContainer = Color(0xFF0B3F39),
+    surfaceVariant = Color(0xFFE2ECEA),
+    onSurfaceVariant = Color(0xFF3F4947)
 
     /* Other default colors to override
     background = Color(0xFFFFFBFE),
@@ -91,7 +99,11 @@ fun MidiMapperTheme(
 
     MaterialTheme(
         colorScheme = colorScheme,
-        typography = Typography,
-        content = content
-    )
+        typography = Typography
+    ) {
+        // Material pads small controls with an invisible 48 dp touch area. The remote focus ring is drawn on a
+        // control's bounds, so that padding made it taller than the visible button, with rounder ends.
+        // Without it the bounds are the visible shape (buttons stay 40 dp tall, full width).
+        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp, content = content)
+    }
 }

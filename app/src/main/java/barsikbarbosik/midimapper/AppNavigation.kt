@@ -24,6 +24,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.CheckCircle
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import androidx.compose.runtime.DisposableEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.NoteAdd
@@ -95,7 +103,15 @@ import barsikbarbosik.midimapper.ui.controls.EditOutlineColor
 import barsikbarbosik.midimapper.ui.controls.FocusOutlineColor
 import barsikbarbosik.midimapper.ui.controls.RotaryKnob
 import barsikbarbosik.midimapper.ui.controls.focusOutline
+import barsikbarbosik.midimapper.ui.controls.focusRing
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import barsikbarbosik.midimapper.ui.theme.KnobColors
+import barsikbarbosik.midimapper.ui.theme.MidiGreen
+import barsikbarbosik.midimapper.ui.theme.MidiOrange
+import androidx.compose.material3.Surface
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -149,32 +165,36 @@ fun AppNavigation(
 ) {
     val autoConnect by midiViewModel.autoConnect.collectAsState()
     val devices by midiViewModel.devices.collectAsState()
-    val selectedSourceDevice by midiViewModel.selectedSourceDevice.collectAsState()
-    val selectedTargetDevice by midiViewModel.selectedTargetDevice.collectAsState()
+    val selectedSourceName by midiViewModel.selectedSourceName.collectAsState()
+    val selectedTargetName by midiViewModel.selectedTargetName.collectAsState()
     val midiConfig by midiViewModel.midiConfig.collectAsState()
     val learnedCc by midiViewModel.learnedCc.collectAsState()
     val knobValues by midiViewModel.knobValues.collectAsState()
-    val connectionStatus by midiViewModel.connectionStatus.collectAsState()
+    val bridgeStatus by midiViewModel.bridgeStatus.collectAsState()
+    val traffic by midiViewModel.traffic.collectAsState()
     val reverseRouting by midiViewModel.reverseRouting.collectAsState()
-    val connectionError by midiViewModel.connectionError.collectAsState()
     val receivedMidiMessages by midiViewModel.receivedMidiMessages.collectAsState()
+    val openAtBoot by midiViewModel.openAtBoot.collectAsState()
 
     NavHost(navController = navController, startDestination = "main", modifier = modifier) {
         composable("main") {
             MainScreen(
                 devices = devices,
-                selectedSourceDevice = selectedSourceDevice,
-                selectedTargetDevice = selectedTargetDevice,
+                selectedSourceName = selectedSourceName,
+                selectedTargetName = selectedTargetName,
                 onSelectSource = midiViewModel::selectSource,
                 onSelectTarget = midiViewModel::selectTarget,
-                connectionStatus = connectionStatus,
+                bridgeStatus = bridgeStatus,
+                traffic = traffic,
+                midiConfig = midiConfig,
                 onConnect = midiViewModel::connect,
                 onDisconnect = { midiViewModel.disconnect() },
                 reverseRouting = reverseRouting,
-                connectionError = connectionError,
                 onReverseRoutingChange = midiViewModel::setReverseRouting,
                 autoConnect = autoConnect,
                 onAutoConnectChange = midiViewModel::setAutoConnect,
+                openAtBoot = openAtBoot,
+                onOpenAtBootChange = midiViewModel::setOpenAtBoot,
                 navController = navController,
                 receivedMidiMessages = receivedMidiMessages
             )
@@ -183,7 +203,7 @@ fun AppNavigation(
             SetupScreen(
                 midiConfig = midiConfig,
                 onConfigNameChange = { midiViewModel.updateConfigName(it) },
-                onSaveConfig = { midiViewModel.saveMidiConfig(selectedSourceDevice, selectedTargetDevice) },
+                onSaveConfig = { midiViewModel.saveMidiConfig() },
                 onLoadConfig = { midiViewModel.loadMidiConfig(it) },
                 getAvailableConfigs = { midiViewModel.getAvailableConfigs() },
                 onAddPage = { midiViewModel.addPage() },
@@ -278,7 +298,7 @@ fun PickerButton(
                 if (names.isEmpty()) {
                     Text("Nothing to choose from")
                 } else {
-                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Column(Modifier.verticalScroll(rememberScrollState()).padding(8.dp)) {
                         names.forEachIndexed { index, name ->
                             TextButton(
                                 onClick = {
@@ -299,6 +319,28 @@ fun PickerButton(
             },
             confirmButton = { TextButton(onClick = { open = false }, modifier = Modifier.focusOutline()) { Text("Cancel") } }
         )
+    }
+}
+
+/** A label + switch row that is one focus target: OK toggles it, and the focus ring wraps the whole row. */
+@Composable
+fun SwitchRow(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    label: @Composable ColumnScope.() -> Unit
+) {
+    val shape = MaterialTheme.shapes.medium
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .focusOutline(shape)
+            .clip(shape)
+            .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f), content = label)
+        Switch(checked = checked, onCheckedChange = null)
     }
 }
 
@@ -387,27 +429,184 @@ fun DialogTextField(
     }
 }
 
+/** Big, glanceable bridge status: coloured dot + headline, detail/error line, traffic LEDs. */
+@Composable
+fun StatusCard(status: BridgeStatus, traffic: MidiTraffic, reverseRouting: Boolean) {
+    val dotColor = when {
+        status.problem -> MaterialTheme.colorScheme.error
+        status.state == BridgeState.CONNECTED -> MidiGreen
+        status.state == BridgeState.IDLE -> MaterialTheme.colorScheme.outline
+        else -> MidiOrange // waiting / connecting
+    }
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceVariant
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(Modifier.size(16.dp).background(dotColor, CircleShape))
+            Spacer(Modifier.size(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(status.headline, style = MaterialTheme.typography.titleLarge, maxLines = 1)
+                if (status.detail != null) {
+                    Text(
+                        status.detail,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (status.problem) MaterialTheme.colorScheme.error
+                        else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            if (status.state == BridgeState.CONNECTED) {
+                ActivityLed("S\u2192T", traffic.forward)
+                if (reverseRouting) {
+                    Spacer(Modifier.size(12.dp))
+                    ActivityLed("T\u2192S", traffic.reverse)
+                }
+            }
+        }
+    }
+}
+
+/** Short device label for the UI: per-plug counter and the generic " MIDI 1.0" suffix dropped; null = any. */
+fun pickLabel(name: String?): String =
+    name?.replace(Regex("#\\d+"), "")?.removeSuffix(" MIDI 1.0")?.trim() ?: MidiViewModel.ANY_DEVICE
+
+/**
+ * Shown under the Auto-connect switch while it is on: what is saved for headless use, plus the boot caveat.
+ * Hidden while auto-connect is off, so phone users never see it.
+ */
+@Composable
+fun HeadlessInfo(configName: String, savedSource: String?, savedTarget: String?) {
+    val fg = MaterialTheme.colorScheme.onSecondaryContainer
+    val what = if (savedSource == null && savedTarget == null) "Hub: all connected devices"
+    else "${pickLabel(savedSource)} \u2192 ${pickLabel(savedTarget)}"
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.secondaryContainer
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = fg)
+            Spacer(Modifier.size(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Ready: $what", style = MaterialTheme.typography.titleSmall, color = fg)
+                Text(
+                    "Saved in \"$configName\". Starts at boot and whenever devices are plugged in, no screen " +
+                        "needed. After installing an update or force-stopping the app, open it once: until then " +
+                        "Android won't start it at boot.",
+                    style = MaterialTheme.typography.bodySmall, color = fg
+                )
+            }
+        }
+    }
+}
+
+/**
+ * "Open the app after boot" (for a TV box with a screen). Needs "Display over other apps": switching it on
+ * without that permission opens the Android setting; the row says so until it is granted.
+ */
+@Composable
+fun OpenAtBootRow(openAtBoot: Boolean, onChange: (Boolean) -> Unit) {
+    val context = LocalContext.current
+    // re-checked whenever the screen resumes, e.g. coming back from the Android setting
+    var allowed by remember { mutableStateOf(canOpenFromBackground(context)) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) allowed = canOpenFromBackground(context)
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    SwitchRow(
+        checked = openAtBoot,
+        onCheckedChange = { on ->
+            onChange(on)
+            if (on && !allowed) {
+                try {
+                    context.startActivity(
+                        Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                } catch (e: Exception) {
+                    e.printStackTrace() // some TV ROMs have no such settings screen: grant it with adb instead
+                }
+            }
+        }
+    ) {
+        Text("Open the app after boot")
+        Text(
+            if (openAtBoot && !allowed) {
+                "Needs the \"Display over other apps\" permission for MIDI Mapper (Android settings \u2192 Apps)."
+            } else {
+                "Shows this screen when the device starts, e.g. on a TV box. The bridge runs either way."
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = if (openAtBoot && !allowed) MaterialTheme.colorScheme.error else Color.Unspecified
+        )
+    }
+}
+
+/** A small LED that flashes whenever [count] changes (a MIDI message passed), with the running count. */
+@Composable
+fun ActivityLed(label: String, count: Long) {
+    var lit by remember { mutableStateOf(false) }
+    LaunchedEffect(count) {
+        if (count == 0L) return@LaunchedEffect
+        lit = true
+        delay(120)
+        lit = false
+    }
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(
+            Modifier
+                .size(14.dp)
+                .background(if (lit) MidiGreen else MaterialTheme.colorScheme.outlineVariant, CircleShape)
+        )
+        Text("$label $count", style = MaterialTheme.typography.labelSmall)
+    }
+}
+
 /** Home: the MIDI bridge only (devices, connect, routing options). Configs, pages and knobs live on [SetupScreen]. */
 @Composable
 fun MainScreen(
     devices: List<MidiDeviceInfo>,
-    selectedSourceDevice: MidiDeviceInfo?,
-    selectedTargetDevice: MidiDeviceInfo?,
-    onSelectSource: (MidiDeviceInfo?) -> Unit,
-    onSelectTarget: (MidiDeviceInfo?) -> Unit,
-    connectionStatus: String,
-    onConnect: (MidiDeviceInfo, MidiDeviceInfo) -> Unit,
+    selectedSourceName: String?,
+    selectedTargetName: String?,
+    onSelectSource: (String?) -> Unit,
+    onSelectTarget: (String?) -> Unit,
+    bridgeStatus: BridgeStatus,
+    traffic: MidiTraffic,
+    midiConfig: MidiConfig,
+    onConnect: () -> Unit,
     onDisconnect: () -> Unit,
     reverseRouting: Boolean,
-    connectionError: String?,
     onReverseRoutingChange: (Boolean) -> Unit,
     autoConnect: Boolean,
     onAutoConnectChange: (Boolean) -> Unit,
+    openAtBoot: Boolean,
+    onOpenAtBootChange: (Boolean) -> Unit,
     navController: NavController,
     receivedMidiMessages: List<String>
 ) {
-    val isConnected = connectionStatus != "Not Connected"
-    val deviceNames = { devices.map { it.properties.getString(MidiDeviceInfo.PROPERTY_NAME) ?: "Unknown" } }
+    // a bridge session is running (maybe still waiting for devices): picks are locked, the button disconnects
+    val isConnected = bridgeStatus.active
+    val deviceNames = devices.map { it.properties.getString(MidiDeviceInfo.PROPERTY_NAME) ?: "MIDI device ${it.id}" }
+    // first entry = null = any connected device
+    val pickItems = { listOf(MidiViewModel.ANY_DEVICE) + deviceNames.map { pickLabel(it) } }
+    fun pickName(index: Int): String? = if (index == 0) null else deviceNames.getOrNull(index - 1)
+    // a saved device that isn't plugged in stays picked: say so
+    fun pickText(name: String?): String {
+        val present = name == null || deviceNames.any { pickLabel(it) == pickLabel(name) }
+        return pickLabel(name) + if (present) "" else " (not connected)"
+    }
 
     Column(
         modifier = Modifier
@@ -416,83 +615,58 @@ fun MainScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("MIDI Bridge", style = MaterialTheme.typography.titleMedium)
-
-        Text(
-            text = if (isConnected) connectionStatus else "Not connected",
-            color = if (isConnected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        StatusCard(bridgeStatus, traffic, reverseRouting)
 
         PickerButton(
             title = "Select source",
-            buttonText = "Source: " + (selectedSourceDevice?.properties?.getString(MidiDeviceInfo.PROPERTY_NAME)
-                ?: "(select)"),
-            items = deviceNames,
-            onPick = { index, _ -> onSelectSource(devices.getOrNull(index)) },
+            buttonText = "Source: " + pickText(selectedSourceName),
+            items = pickItems,
+            onPick = { index, _ -> onSelectSource(pickName(index)) },
             modifier = Modifier.fillMaxWidth(),
             enabled = !isConnected
         )
 
         PickerButton(
             title = "Select target",
-            buttonText = "Target: " + (selectedTargetDevice?.properties?.getString(MidiDeviceInfo.PROPERTY_NAME)
-                ?: "(select)"),
-            items = deviceNames,
-            onPick = { index, _ -> onSelectTarget(devices.getOrNull(index)) },
+            buttonText = "Target: " + pickText(selectedTargetName),
+            items = pickItems,
+            onPick = { index, _ -> onSelectTarget(pickName(index)) },
             modifier = Modifier.fillMaxWidth(),
             enabled = !isConnected
         )
 
-        if (isConnected) {
-            Button(
-                onClick = onDisconnect,
-                modifier = Modifier.fillMaxWidth().focusOutline(),
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-            ) {
-                Icon(Icons.Filled.LinkOff, contentDescription = null, tint = MaterialTheme.colorScheme.onError)
-                Spacer(Modifier.size(ButtonDefaults.IconSpacing))
-                Text("Disconnect", color = MaterialTheme.colorScheme.onError)
-            }
-        } else {
-            Button(
-                onClick = {
-                    if (selectedSourceDevice != null && selectedTargetDevice != null) {
-                        onConnect(selectedSourceDevice, selectedTargetDevice)
-                    }
-                },
-                enabled = selectedSourceDevice != null && selectedTargetDevice != null,
-                modifier = Modifier.fillMaxWidth().focusOutline()
-            ) {
-                Icon(Icons.Filled.Link, contentDescription = null)
-                Spacer(Modifier.size(ButtonDefaults.IconSpacing))
-                Text("Connect")
-            }
-        }
-
-        if (connectionError != null) {
-            Text(connectionError, color = MaterialTheme.colorScheme.error)
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
+        // One button that switches between Connect and Disconnect: two separate buttons would drop the remote's
+        // focus (to the top bar) every time the state flips.
+        Button(
+            onClick = {
+                if (isConnected) onDisconnect() else onConnect()
+            },
+            modifier = Modifier.fillMaxWidth().focusOutline(),
+            colors = if (isConnected) ButtonDefaults.buttonColors(
+                containerColor = MaterialTheme.colorScheme.error,
+                contentColor = MaterialTheme.colorScheme.onError
+            ) else ButtonDefaults.buttonColors()
         ) {
-            Text("Reverse routing (target \u2192 source)", modifier = Modifier.weight(1f))
-            Switch(checked = reverseRouting, onCheckedChange = onReverseRoutingChange, modifier = Modifier.focusOutline())
+            Icon(if (isConnected) Icons.Filled.LinkOff else Icons.Filled.Link, contentDescription = null)
+            Spacer(Modifier.size(ButtonDefaults.IconSpacing))
+            Text(if (isConnected) "Disconnect" else "Connect")
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text("Auto-connect (headless)")
-                Text(
-                    "Remembers the selected devices, reconnects them on plug-in and starts at boot as a background service.",
-                    style = MaterialTheme.typography.bodySmall
-                )
-            }
-            Switch(checked = autoConnect, onCheckedChange = onAutoConnectChange, modifier = Modifier.focusOutline())
+        SwitchRow(checked = reverseRouting, onCheckedChange = onReverseRoutingChange) {
+            Text("Reverse routing (target \u2192 source)")
+        }
+
+        SwitchRow(checked = autoConnect, onCheckedChange = onAutoConnectChange) {
+            Text("Auto-connect (headless)")
+            Text(
+                "Remembers the selected devices, reconnects them on plug-in and starts at boot as a background service.",
+                style = MaterialTheme.typography.bodySmall
+            )
+        }
+
+        if (autoConnect) {
+            OpenAtBootRow(openAtBoot, onOpenAtBootChange)
+            HeadlessInfo(midiConfig.configName, midiConfig.selectedSourceDeviceName, midiConfig.selectedTargetDeviceName)
         }
 
         Button(
@@ -576,7 +750,8 @@ fun SetupScreen(
 
         LazyRow(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            contentPadding = PaddingValues(8.dp), // the list clips: leave room for the focus ring
+            horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             itemsIndexed(midiConfig.pages) { index, page ->
                 Button(onClick = { navController.navigate("page/$index") }, modifier = Modifier.focusOutline()) {
@@ -611,7 +786,7 @@ fun KnobsScreen(
         LazyVerticalGrid(
             columns = GridCells.Fixed(4),
             modifier = Modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(bottom = 110.dp),
+            contentPadding = PaddingValues(top = 10.dp, bottom = 110.dp), // top: room for the focus ring
             verticalArrangement = Arrangement.spacedBy(16.dp),
             horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
@@ -660,14 +835,12 @@ fun KnobsScreen(
                                 }
                             }
                             .focusable()
-                            .then(
-                                if (editing || focused) {
-                                    Modifier.border(
-                                        width = if (editing) 5.dp else 3.dp,
-                                        color = if (editing) EditOutlineColor else FocusOutlineColor,
-                                        shape = CircleShape
-                                    )
-                                } else Modifier
+                            .focusRing(
+                                visible = editing || focused,
+                                shape = CircleShape,
+                                color = if (editing) EditOutlineColor else FocusOutlineColor,
+                                width = if (editing) 5.dp else 3.dp,
+                                gap = 2.dp // outside: the arc stroke reaches past the bounds, and a dark knob would hide an inner ring
                             )
                             .pointerInput(isConfigurable) {
                                 detectTapGestures(
@@ -820,7 +993,7 @@ fun KnobSettingsScreen(
                                 .weight(1f)
                                 .height(32.dp)
                                 .background(color)
-                                .focusOutline(RectangleShape)
+                                .focusOutline(RectangleShape, width = 2.dp, gap = 1.dp) // fits the 4 dp gutter
                                 .clickable { selectedColor = color }
                                 .border(
                                     width = 2.dp,

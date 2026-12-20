@@ -24,6 +24,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.style.TextAlign
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
@@ -31,6 +33,9 @@ import androidx.compose.foundation.shape.CircleShape
 import barsikbarbosik.midimapper.ui.controls.focusOutline
 import barsikbarbosik.midimapper.ui.theme.MidiMapperTheme
 import android.graphics.Color as AndroidColor
+
+/** Disabled icons on the teal top bar. */
+private val DisabledOnBar = Color.White.copy(alpha = 0.38f)
 
 class MainActivity : ComponentActivity() {
     private val viewModel by lazy { MidiViewModel.get(this) }
@@ -74,7 +79,7 @@ class MainActivity : ComponentActivity() {
                         TopAppBar(
                             title = {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    IconButton(onClick = { navController.navigate("main") }, modifier = Modifier.focusOutline(CircleShape)) {
+                                    IconButton(onClick = { navController.navigate("main") }, modifier = Modifier.focusOutline(CircleShape, color = Color.White, width = 3.dp)) {
                                         Icon(Icons.Filled.Home, "Home", tint = Color.White)
                                     }
                                     Text(
@@ -84,7 +89,7 @@ class MainActivity : ComponentActivity() {
                                         textAlign = TextAlign.Center
                                     )
                                     IconButton(
-                                        modifier = Modifier.focusOutline(CircleShape),
+                                        modifier = Modifier.focusOutline(CircleShape, color = Color.White, width = 3.dp),
                                         onClick = {
                                             when {
                                                 pageIndex != null && pageIndex > 0 -> navController.navigate("page/${pageIndex - 1}")
@@ -95,11 +100,11 @@ class MainActivity : ComponentActivity() {
                                     ) {
                                         Icon(
                                             Icons.Filled.ArrowBack, "Back",
-                                            tint = if (pageIndex != null) Color.White else Color.DarkGray
+                                            tint = if (pageIndex != null) Color.White else DisabledOnBar
                                         )
                                     }
                                     IconButton(
-                                        modifier = Modifier.focusOutline(CircleShape),
+                                        modifier = Modifier.focusOutline(CircleShape, color = Color.White, width = 3.dp),
                                         onClick = {
                                             when {
                                                 pageIndex != null && pageIndex < pageCount - 1 -> navController.navigate(
@@ -116,13 +121,13 @@ class MainActivity : ComponentActivity() {
                                         Icon(
                                             Icons.Filled.ArrowForward,
                                             "Forward",
-                                            tint = if ((pageIndex != null && pageIndex < pageCount - 1) || (pageIndex == null && route == "main" && pageCount > 0)) Color.White else Color.DarkGray
+                                            tint = if ((pageIndex != null && pageIndex < pageCount - 1) || (pageIndex == null && route == "main" && pageCount > 0)) Color.White else DisabledOnBar
                                         )
                                     }
                                 }
                             },
                             colors = TopAppBarDefaults.topAppBarColors(
-                                containerColor = Color.Black
+                                containerColor = MaterialTheme.colorScheme.primary
                             )
                         )
                     }
