@@ -7,19 +7,52 @@ import android.media.midi.MidiInputPort
 import android.media.midi.MidiManager
 import android.media.midi.MidiOutputPort
 import android.media.midi.MidiReceiver
-import android.os.PowerManager // Added import
-import androidx.lifecycle.ViewModel
-import androidx.lifecycle.viewModelScope
+import android.os.PowerManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
-class MidiViewModel(private val context: Context) : ViewModel() {
+/**
+ * Process-wide MIDI engine (kept under the old ViewModel name so the UI code is unchanged).
+ * It is a singleton, not an androidx ViewModel, so it outlives the Activity: [MidiService] keeps the
+ * process alive and the connection stays up with the screen off or the app closed.
+ */
+class MidiViewModel private constructor(private val context: Context) {
+    companion object {
+        @Volatile
+        private var instance: MidiViewModel? = null
+
+        fun get(context: Context): MidiViewModel =
+            instance ?: synchronized(this) {
+                instance ?: MidiViewModel(context.applicationContext).also { instance = it }
+            }
+
+        private const val PREFS = "midimapper_prefs"
+        private const val PREF_AUTO_CONNECT = "auto_connect"
+        private const val PREF_REVERSE = "reverse_routing"
+        private const val PREF_CONFIG = "last_config_file"
+        private const val MAX_AUTO_ATTEMPTS = 10
+    }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     private val midiManager = context.getSystemService(Context.MIDI_SERVICE) as MidiManager
-    private val powerManager = context.getSystemService(Context.POWER_SERVICE) as PowerManager // Added PowerManager
-    private lateinit var wakeLock: PowerManager.WakeLock // Added WakeLock
+    private val powerManager = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+    private lateinit var wakeLock: PowerManager.WakeLock
+
+    private val _autoConnect = MutableStateFlow(prefs.getBoolean(PREF_AUTO_CONNECT, false))
+    val autoConnect: StateFlow<Boolean> = _autoConnect.asStateFlow()
+
+    /** True after the user pressed Disconnect: autoconnect stays quiet until they connect again or toggle it. */
+    private var userDisconnected = false
+    private var autoJob: Job? = null
+    private var autoAttempts = 0
 
     private val _devices = MutableStateFlow<List<MidiDeviceInfo>>(emptyList())
     val devices: StateFlow<List<MidiDeviceInfo>> = _devices.asStateFlow()
@@ -50,7 +83,7 @@ class MidiViewModel(private val context: Context) : ViewModel() {
     private val _connectionError = MutableStateFlow<String?>(null)
     val connectionError: StateFlow<String?> = _connectionError.asStateFlow()
 
-    private val _reverseRouting = MutableStateFlow(false)
+    private val _reverseRouting = MutableStateFlow(prefs.getBoolean(PREF_REVERSE, false))
     val reverseRouting: StateFlow<Boolean> = _reverseRouting.asStateFlow()
 
     private var sourceOutputPort: MidiOutputPort? = null
@@ -68,7 +101,7 @@ class MidiViewModel(private val context: Context) : ViewModel() {
         override fun onSend(msg: ByteArray, offset: Int, count: Int, timestamp: Long) {
             if (ignoringMidi) return
 
-            viewModelScope.launch {
+            scope.launch {
                 val newMessage = msg.sliceArray(offset until offset + count)
                     .joinToString(" ") { "%02X".format(it) }
                 val currentMessages = _receivedMidiMessages.value.toMutableList()
@@ -156,35 +189,86 @@ class MidiViewModel(private val context: Context) : ViewModel() {
     private fun logMessage(prefix: String, msg: ByteArray, offset: Int, count: Int) {
         val text = prefix + " " + msg.sliceArray(offset until offset + count)
             .joinToString(" ") { "%02X".format(it) }
-        viewModelScope.launch {
+        scope.launch {
             _receivedMidiMessages.value = (_receivedMidiMessages.value + text).takeLast(5)
         }
     }
 
     fun setReverseRouting(enabled: Boolean) {
         _reverseRouting.value = enabled
+        prefs.edit().putBoolean(PREF_REVERSE, enabled).apply()
+    }
+
+    /** Enable/disable headless mode: autoconnect to the saved devices + foreground service (also started at boot). */
+    fun setAutoConnect(enabled: Boolean) {
+        if (enabled) {
+            // the devices to reconnect to are the ones saved in the config: save the current selection now
+            val src = _selectedSourceDevice.value
+            val dst = _selectedTargetDevice.value
+            if (src == null || dst == null) {
+                _connectionError.value = "Select source and target first"
+                return
+            }
+            _connectionError.value = null
+            saveMidiConfig(src, dst)
+        }
+        _autoConnect.value = enabled
+        prefs.edit().putBoolean(PREF_AUTO_CONNECT, enabled).apply()
+        if (enabled) {
+            userDisconnected = false
+            autoAttempts = 0
+            MidiService.start(context)
+            scheduleAutoConnect()
+        } else {
+            autoJob?.cancel()
+            MidiService.stop(context)
+        }
     }
 
     init {
-        wakeLock = powerManager.newWakeLock(PowerManager.SCREEN_DIM_WAKE_LOCK, "MidiMapper::MidiWakeLock") // Initialized WakeLock
+        // not SCREEN_DIM: the screen may stay off (headless); only the CPU must stay awake
+        wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MidiMapper::MidiWakeLock")
 
         _devices.value = midiManager.devices.toList()
 
         midiManager.registerDeviceCallback(object : MidiManager.DeviceCallback() {
             override fun onDeviceAdded(device: MidiDeviceInfo) {
                 _devices.value = midiManager.devices.toList()
+                autoAttempts = 0
+                scheduleAutoConnect()
             }
 
             override fun onDeviceRemoved(device: MidiDeviceInfo) {
                 _devices.value = midiManager.devices.toList()
-                // an unplugged device that is in use: release everything
-                if (device.id == connectedIds.first || device.id == connectedIds.second) disconnect()
+                // an unplugged device that is in use: release everything (autoconnect reconnects on replug)
+                if (device.id == connectedIds.first || device.id == connectedIds.second) release()
             }
         }, null)
 
-        viewModelScope.launch {
-            loadMidiConfig("Default.json")
+        loadMidiConfig(prefs.getString(PREF_CONFIG, null) ?: "Default.json")
+        scheduleAutoConnect()
+    }
+
+    /** Debounced: both devices of a pair rarely show up in the same instant, and a fresh USB device needs a moment. */
+    private fun scheduleAutoConnect(delayMs: Long = 700) {
+        if (!_autoConnect.value) return
+        autoJob?.cancel()
+        autoJob = scope.launch {
+            delay(delayMs)
+            tryAutoConnect()
         }
+    }
+
+    private fun tryAutoConnect() {
+        if (!_autoConnect.value || userDisconnected || connectedIds.first != -1) return
+        val cfg = _midiConfig.value
+        val srcName = cfg.selectedSourceDeviceName ?: return
+        val dstName = cfg.selectedTargetDeviceName ?: return
+        val live = midiManager.devices
+        val src = live.firstOrNull { stableName(it) == stableName(srcName) } ?: return
+        val dst = live.firstOrNull { stableName(it) == stableName(dstName) } ?: return
+        if (autoAttempts++ >= MAX_AUTO_ATTEMPTS) return
+        doConnect(src, dst)
     }
 
     /** USB device names carry a per-plug counter ("... Series#645 MIDI 1.0"): drop it so a replugged device matches. */
@@ -201,8 +285,20 @@ class MidiViewModel(private val context: Context) : ViewModel() {
             ?: live.firstOrNull { stableName(it) == stableName(info) }
     }
 
+    fun selectSource(info: MidiDeviceInfo?) { _selectedSourceDevice.value = info }
+
+    fun selectTarget(info: MidiDeviceInfo?) { _selectedTargetDevice.value = info }
+
+    /** Manual connect from the UI. */
     fun connect(sourceInfo: MidiDeviceInfo, targetInfo: MidiDeviceInfo) {
-        disconnect() // release anything left from an earlier connection
+        userDisconnected = false
+        autoAttempts = 0
+        if (_autoConnect.value) saveMidiConfig(sourceInfo, targetInfo) // headless mode follows the last used pair
+        doConnect(sourceInfo, targetInfo)
+    }
+
+    private fun doConnect(sourceInfo: MidiDeviceInfo, targetInfo: MidiDeviceInfo) {
+        release() // release anything left from an earlier connection
         _devices.value = midiManager.devices.toList()
         val sourceDevice = resolveDevice(sourceInfo)
         val targetDevice = resolveDevice(targetInfo)
@@ -217,9 +313,18 @@ class MidiViewModel(private val context: Context) : ViewModel() {
             openConnection(sourceDevice, targetDevice)
         } catch (e: Exception) {
             e.printStackTrace()
-            disconnect()
+            release()
             _connectionError.value = "Connect failed: ${e.message}"
+            scheduleAutoConnect(3000)
         }
+    }
+
+    /** A device failed to open (busy / just replugged): drop the half-open connection and let autoconnect retry. */
+    private fun openFailed(id: Int) {
+        if (id != connectionId) return
+        release()
+        _connectionError.value = "Could not open MIDI device"
+        scheduleAutoConnect(3000)
     }
 
     private fun openConnection(sourceDevice: MidiDeviceInfo, targetDevice: MidiDeviceInfo) {
@@ -228,7 +333,8 @@ class MidiViewModel(private val context: Context) : ViewModel() {
         val id = connectionId
         val sourcePort = sourceDevice.ports.first { it.type == MidiDeviceInfo.PortInfo.TYPE_OUTPUT }
         midiManager.openDevice(sourceDevice, { device ->
-            if (device == null || id != connectionId) { device?.close(); return@openDevice }
+            if (device == null) { openFailed(id); return@openDevice }
+            if (id != connectionId) { device.close(); return@openDevice }
             sourceMidiDevice = device
             sourceOutputPort = device.openOutputPort(sourcePort.portNumber)
             val framer = MidiFramer(messageReceiver)
@@ -245,7 +351,8 @@ class MidiViewModel(private val context: Context) : ViewModel() {
 
         val targetPort = targetDevice.ports.first { it.type == MidiDeviceInfo.PortInfo.TYPE_INPUT }
         midiManager.openDevice(targetDevice, { device ->
-            if (device == null || id != connectionId) { device?.close(); return@openDevice }
+            if (device == null) { openFailed(id); return@openDevice }
+            if (id != connectionId) { device.close(); return@openDevice }
             targetMidiDevice = device
             targetInputPort = device.openInputPort(targetPort.portNumber)
             // Optional reverse path: target needs an output port
@@ -259,13 +366,19 @@ class MidiViewModel(private val context: Context) : ViewModel() {
             wakeLock.acquire()
         }
 
-        viewModelScope.launch {
+        scope.launch {
             delay(500) // Ignore midi messages for 500ms
             ignoringMidi = false
         }
     }
 
+    /** Manual disconnect from the UI: autoconnect stays quiet until the user connects again. */
     fun disconnect() {
+        userDisconnected = true
+        release()
+    }
+
+    private fun release() {
         connectionId++
         connectedIds = -1 to -1
         sourceOutputPort?.close()
@@ -342,6 +455,7 @@ class MidiViewModel(private val context: Context) : ViewModel() {
     fun loadMidiConfig(configName: String) {
         val loadedConfig = SettingsManager.loadSettings(context, configName)
         _midiConfig.value = loadedConfig
+        prefs.edit().putString(PREF_CONFIG, configName).apply()
 
         _selectedSourceDevice.value = _devices.value.find { device ->
             loadedConfig.selectedSourceDeviceName != null &&
@@ -370,17 +484,17 @@ class MidiViewModel(private val context: Context) : ViewModel() {
         )
         SettingsManager.saveSettings(context, updatedConfig)
         _midiConfig.value = updatedConfig // Update ViewModel's midiConfig with new device names
+        prefs.edit().putString(PREF_CONFIG, "${updatedConfig.configName}.json").apply() // config used by autoconnect/boot
+        autoAttempts = 0
+        scheduleAutoConnect()
     }
 
     fun updateConfigName(name: String) {
         _midiConfig.value = _midiConfig.value.copy(configName = name)
     }
 
-    override fun onCleared() {
-        disconnect()
-        super.onCleared()
-        if (wakeLock.isHeld) { // Release WakeLock when ViewModel is cleared
-            wakeLock.release()
-        }
+    /** Closes the connection without touching autoconnect state (Activity finished, no service running). */
+    fun shutdown() {
+        release()
     }
 }

@@ -5,7 +5,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -28,15 +27,24 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.compose.foundation.shape.CircleShape
+import barsikbarbosik.midimapper.ui.controls.focusOutline
 import barsikbarbosik.midimapper.ui.theme.MidiMapperTheme
 import android.graphics.Color as AndroidColor
 
 class MainActivity : ComponentActivity() {
-    private val viewModel by viewModels<MidiViewModel> { MidiViewModelFactory(this) }
+    private val viewModel by lazy { MidiViewModel.get(this) }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        // Without autoconnect nothing keeps the process alive: keep the old behaviour of closing the MIDI ports.
+        if (isFinishing && !viewModel.autoConnect.value) viewModel.shutdown()
+    }
 
     @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (viewModel.autoConnect.value) MidiService.start(this) // e.g. after an app update
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(
                 AndroidColor.TRANSPARENT
@@ -44,7 +52,7 @@ class MainActivity : ComponentActivity() {
         )
 
         setContent {
-            MidiMapperTheme(dynamicColor = false) {
+            MidiMapperTheme(darkTheme = false, dynamicColor = false) { // always light: the box is in system night mode
                 val navController = rememberNavController()
                 val currentBackStackEntry by navController.currentBackStackEntryAsState()
                 val midiConfig by viewModel.midiConfig.collectAsState()
@@ -66,7 +74,7 @@ class MainActivity : ComponentActivity() {
                         TopAppBar(
                             title = {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    IconButton(onClick = { navController.navigate("main") }) {
+                                    IconButton(onClick = { navController.navigate("main") }, modifier = Modifier.focusOutline(CircleShape)) {
                                         Icon(Icons.Filled.Home, "Home", tint = Color.White)
                                     }
                                     Text(
@@ -76,6 +84,7 @@ class MainActivity : ComponentActivity() {
                                         textAlign = TextAlign.Center
                                     )
                                     IconButton(
+                                        modifier = Modifier.focusOutline(CircleShape),
                                         onClick = {
                                             when {
                                                 pageIndex != null && pageIndex > 0 -> navController.navigate("page/${pageIndex - 1}")
@@ -90,6 +99,7 @@ class MainActivity : ComponentActivity() {
                                         )
                                     }
                                     IconButton(
+                                        modifier = Modifier.focusOutline(CircleShape),
                                         onClick = {
                                             when {
                                                 pageIndex != null && pageIndex < pageCount - 1 -> navController.navigate(
