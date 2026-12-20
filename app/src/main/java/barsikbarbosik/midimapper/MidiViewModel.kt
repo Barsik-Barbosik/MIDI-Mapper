@@ -8,18 +8,24 @@ import android.media.midi.MidiManager
 import android.media.midi.MidiOutputPort
 import android.media.midi.MidiReceiver
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
 import android.os.PowerManager
+import android.os.Process
 import android.os.SystemClock
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.android.asCoroutineDispatcher
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
 enum class BridgeState { IDLE, WAITING, CONNECTING, CONNECTED }
 
@@ -45,6 +51,10 @@ data class MidiTraffic(val forward: Long = 0, val reverse: Long = 0)
  * - source X → target Y: the classic pair,
  * - any → Y / X → any: every other device feeds Y / X feeds every other device,
  * - any → any: a hub, every device feeds every other device.
+ *
+ * Threading: everything that touches the session (routing, device callbacks, opening, timers) runs on one
+ * dedicated high-priority MIDI thread, never on the UI thread, so a busy screen can't delay a note. The UI
+ * only reads StateFlows; the per-message log and counters are published to it at most [UI_FLUSH_MS] apart.
  */
 class MidiViewModel private constructor(private val context: Context) {
     companion object {
@@ -64,14 +74,25 @@ class MidiViewModel private constructor(private val context: Context) {
         private const val PREF_REVERSE = "reverse_routing"
         private const val PREF_CONFIG = "last_config_file"
         private const val PREF_OPEN_AT_BOOT = "open_at_boot" // read by BootReceiver
+        private const val PREF_FILTERS = "device_filters"   // JSON: stable device name -> DeviceFilter
         private const val MAX_AUTO_ATTEMPTS = 10
         private const val SETTLE_MS = 500L     // ignore what a device sends right after it was opened
         private const val ECHO_WINDOW_MS = 50L // a copy of what we just sent to a device, coming back from it, is an echo
         private const val ECHO_HISTORY = 32
+        private const val UI_FLUSH_MS = 100L    // log + traffic counters reach the UI at most 10 times a second
+        private const val LOG_LINES = 5
     }
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val mainHandler = Handler(Looper.getMainLooper())
+    // The MIDI thread. AUDIO priority: may preempt the UI, like an audio app's mixer thread.
+    private val midiThread = HandlerThread("MidiMapper-midi", Process.THREAD_PRIORITY_AUDIO).apply { start() }
+    private val midiHandler = Handler(midiThread.looper)
+    // immediate: launched from the MIDI thread it runs inline, from elsewhere it is posted to the MIDI thread
+    private val scope = CoroutineScope(SupervisorJob() + midiHandler.asCoroutineDispatcher("midi").immediate)
+
+    /** Runs [block] on the MIDI thread (inline if already there). Public entry points that touch the session use it. */
+    private fun onMidiThread(block: () -> Unit) {
+        if (Looper.myLooper() == midiThread.looper) block() else midiHandler.post(block)
+    }
     private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     private val midiManager = context.getSystemService(Context.MIDI_SERVICE) as MidiManager
     private val powerManager = context.getSystemService(Context.POWER_SERVICE) as PowerManager
@@ -100,6 +121,8 @@ class MidiViewModel private constructor(private val context: Context) {
     val midiConfig: StateFlow<MidiConfig> = _midiConfig.asStateFlow()
 
     private val _learningKnobIndex = MutableStateFlow<Pair<Int, Int>?>(null)
+    /** (pageIndex, knobIndex) waiting for a CC from a controller, or null. */
+    val learningKnob: StateFlow<Pair<Int, Int>?> = _learningKnobIndex.asStateFlow()
 
     private val _learnedCc = MutableStateFlow<Int?>(null)
     val learnedCc: StateFlow<Int?> = _learnedCc.asStateFlow()
@@ -122,7 +145,33 @@ class MidiViewModel private constructor(private val context: Context) {
     private val _reverseRouting = MutableStateFlow(prefs.getBoolean(PREF_REVERSE, false))
     val reverseRouting: StateFlow<Boolean> = _reverseRouting.asStateFlow()
 
-    // ---- bridge session (main thread only) ----
+    // ---- per-device filters (global, not per config) ----
+
+    private val _deviceFilters = MutableStateFlow(loadFilters())
+    /** Stable device name → filter; devices without an entry pass everything. */
+    val deviceFilters: StateFlow<Map<String, DeviceFilter>> = _deviceFilters.asStateFlow()
+
+    private fun loadFilters(): Map<String, DeviceFilter> = try {
+        prefs.getString(PREF_FILTERS, null)?.let { Json.decodeFromString<Map<String, DeviceFilter>>(it) } ?: emptyMap()
+    } catch (e: Exception) {
+        e.printStackTrace()
+        emptyMap()
+    }
+
+    fun filterFor(name: String): DeviceFilter = _deviceFilters.value[stableName(name)] ?: DeviceFilter()
+
+    /** Changes a device's filter (by name as listed); applies to the running session at once. */
+    fun setDeviceFilter(name: String, filter: DeviceFilter) {
+        val key = stableName(name)
+        _deviceFilters.update { if (filter.isDefault) it - key else it + (key to filter) }
+        prefs.edit().putString(PREF_FILTERS, Json.encodeToString(_deviceFilters.value)).apply()
+        onMidiThread {
+            for (ep in endpoints.values) ep.filter = filterFor(ep.name)
+            refreshStatus()
+        }
+    }
+
+    // ---- bridge session (MIDI thread only) ----
 
     /** One opened MIDI device taking part in the bridge. */
     private class Endpoint(val info: MidiDeviceInfo, val device: MidiDevice, val name: String) {
@@ -131,6 +180,7 @@ class MidiViewModel private constructor(private val context: Context) {
         var input: MidiInputPort? = null   // the device's MIDI in: we send to it
         val readyAt = SystemClock.uptimeMillis() + SETTLE_MS
         val recentlySent = ArrayDeque<Pair<Long, ByteArray>>() // echo guard
+        var filter = DeviceFilter() // cached from deviceFilters (MIDI thread reads it per message)
 
         fun close() {
             output?.close()
@@ -140,6 +190,13 @@ class MidiViewModel private constructor(private val context: Context) {
     }
 
     private val endpoints = LinkedHashMap<Int, Endpoint>() // by MidiDeviceInfo id
+
+    /**
+     * Notes (and sustain pedals) that are down on a receiver because a sender pressed them: sender id →
+     * packed (receiver id, channel, note; note 128 = sustain). If the sender goes away mid-note, the receiver
+     * would hold the note forever; [releaseHeld] sends the matching note-offs.
+     */
+    private val held = HashMap<Int, HashSet<Long>>()
     private val opening = HashSet<Int>()
     private var sessionActive = false
     private var session = 0 // bumped on start/stop: late open callbacks of an old session are discarded
@@ -168,13 +225,14 @@ class MidiViewModel private constructor(private val context: Context) {
     private fun receiverFor(id: Int) = object : MidiReceiver() {
         override fun onSend(msg: ByteArray, offset: Int, count: Int, timestamp: Long) {
             val bytes = msg.copyOfRange(offset, offset + count)
-            scope.launch { onMidi(id, bytes, timestamp) } // main thread, in arrival order
+            midiHandler.post { onMidi(id, bytes, timestamp) } // MIDI thread, in arrival order
         }
     }
 
     private fun onMidi(fromId: Int, bytes: ByteArray, timestamp: Long) {
         val from = endpoints[fromId] ?: return
         if (bytes.isEmpty() || SystemClock.uptimeMillis() < from.readyAt || isEcho(from, bytes)) return
+        if (!from.filter.passes(bytes)) return // per-device filter: this device may not send this kind of message
         when {
             isSource(from.info) -> fromSource(from, bytes, timestamp)
             isTarget(from.info) && _reverseRouting.value -> fromTarget(from, bytes, timestamp)
@@ -183,7 +241,7 @@ class MidiViewModel private constructor(private val context: Context) {
 
     /** Source → targets, through the knob mapping (MIDI learn, CC → SysEx). */
     private fun fromSource(from: Endpoint, msg: ByteArray, timestamp: Long) {
-        _traffic.value = _traffic.value.let { it.copy(forward = it.forward + 1) }
+        forwardCount++
         log(if (sessionSource == null) "${label(from.name)}: " else "", msg)
         // with "any" targets the sender is one of them: never send its own messages back to it
         val exclude = if (sessionTarget == null) from.id else -1
@@ -208,39 +266,112 @@ class MidiViewModel private constructor(private val context: Context) {
             for (page in _midiConfig.value.pages) {
                 for (knob in page.knobSettings) {
                     if (knob.cc == cc) {
-                        setKnob(globalKnobIndex, value, exclude) // updates the knob, sends its SysEx if any
+                        // scale: the controller's whole 0..127 travel covers min..max (else values are clamped)
+                        val knobValue = if (knob.scale && knob.maxValue != knob.minValue) {
+                            knob.minValue + Math.round(value * (knob.maxValue - knob.minValue) / 127f)
+                        } else value
+                        setKnob(globalKnobIndex, knobValue, exclude) // updates the knob, sends its SysEx if any
                         if (knob.sysex.isNotBlank()) return       // replaced by the SysEx: don't forward the CC
-                        sendToTargets(msg, timestamp, exclude)
+                        sendToTargets(msg, timestamp, exclude, from.id)
                         return
                     }
                     globalKnobIndex++
                 }
             }
         }
-        sendToTargets(msg, timestamp, exclude) // everything else passes through unchanged
+        sendToTargets(msg, timestamp, exclude, from.id) // everything else passes through unchanged
     }
 
     /** Target → sources: plain pass-through, only when reverse routing is on. */
     private fun fromTarget(from: Endpoint, msg: ByteArray, timestamp: Long) {
-        _traffic.value = _traffic.value.let { it.copy(reverse = it.reverse + 1) }
+        reverseCount++
         log("\u2190 ${label(from.name)}: ", msg)
         val exclude = if (sessionSource == null) from.id else -1
-        for (ep in endpoints.values) if (isSource(ep.info) && ep.id != exclude) send(ep, msg, timestamp)
+        for (ep in endpoints.values) if (isSource(ep.info) && ep.id != exclude) send(ep, msg, timestamp, from.id)
     }
 
-    private fun sendToTargets(msg: ByteArray, timestamp: Long, exclude: Int) {
-        for (ep in endpoints.values) if (isTarget(ep.info) && ep.id != exclude) send(ep, msg, timestamp)
+    /** [fromId]: the device the message came from (-1: generated here, e.g. a knob's SysEx). */
+    private fun sendToTargets(msg: ByteArray, timestamp: Long, exclude: Int, fromId: Int = -1) {
+        for (ep in endpoints.values) if (isTarget(ep.info) && ep.id != exclude) send(ep, msg, timestamp, fromId)
     }
 
-    private fun send(ep: Endpoint, msg: ByteArray, timestamp: Long) {
+    /** [force]: ignore the receive filter (panic, note-off releases: never leave a note hanging). */
+    private fun send(ep: Endpoint, msg: ByteArray, timestamp: Long, fromId: Int = -1, force: Boolean = false) {
         val input = ep.input ?: return
+        if (!force && !ep.filter.receive) return
         ep.recentlySent.addLast(SystemClock.uptimeMillis() to msg)
         if (ep.recentlySent.size > ECHO_HISTORY) ep.recentlySent.removeFirst()
+        if (fromId >= 0) trackHeld(fromId, ep.id, msg)
         try {
             if (timestamp > 0) input.send(msg, 0, msg.size, timestamp) else input.send(msg, 0, msg.size)
         } catch (e: java.io.IOException) {
             e.printStackTrace()
         }
+    }
+
+    private fun heldKey(receiverId: Int, channel: Int, note: Int) =
+        (receiverId.toLong() shl 16) or (channel.toLong() shl 8) or note.toLong()
+
+    /** Remembers note-ons and sustain-downs passed from [fromId] to [toId]; forgets them on the matching release. */
+    private fun trackHeld(fromId: Int, toId: Int, msg: ByteArray) {
+        if (msg.size < 3) return
+        val status = msg[0].toInt() and 0xFF
+        val channel = status and 0x0F
+        val data1 = msg[1].toInt()
+        val data2 = msg[2].toInt()
+        when (status and 0xF0) {
+            0x90 -> if (data2 > 0) {
+                held.getOrPut(fromId) { HashSet() } += heldKey(toId, channel, data1)
+            } else held[fromId]?.remove(heldKey(toId, channel, data1))
+            0x80 -> held[fromId]?.remove(heldKey(toId, channel, data1))
+            0xB0 -> if (data1 == 64) { // sustain pedal
+                if (data2 >= 64) held.getOrPut(fromId) { HashSet() } += heldKey(toId, channel, 128)
+                else held[fromId]?.remove(heldKey(toId, channel, 128))
+            }
+        }
+    }
+
+    /** Releases on every receiver what [fromId] left pressed (it was unplugged, or the session ends). */
+    private fun releaseHeld(fromId: Int) {
+        val keys = held.remove(fromId) ?: return
+        for (key in keys) {
+            val ep = endpoints[(key shr 16).toInt()] ?: continue
+            val channel = ((key shr 8) and 0xFF).toInt()
+            val note = (key and 0xFF).toInt()
+            val off = if (note == 128) byteArrayOf((0xB0 or channel).toByte(), 64, 0)
+            else byteArrayOf((0x80 or channel).toByte(), note.toByte(), 0)
+            send(ep, off, 0, force = true)
+        }
+    }
+
+    /** A device is gone: release what it held on others, and forget what others held on it. */
+    private fun forgetEndpoint(id: Int) {
+        releaseHeld(id)
+        held.values.forEach { set -> set.removeAll { (it shr 16).toInt() == id } }
+    }
+
+    /**
+     * Panic: sustain off, All Sound Off and All Notes Off on all 16 channels of every connected device
+     * (sources too: a keyboard controller often has its own sounds).
+     */
+    private val _panicSent = MutableStateFlow<Pair<Long, Int>?>(null) // (when, how many devices): UI confirmation
+    val panicSent: StateFlow<Pair<Long, Int>?> = _panicSent.asStateFlow()
+
+    fun panic() = onMidiThread {
+        held.clear()
+        val burst = ByteArray(16 * 9)
+        for (ch in 0 until 16) {
+            val st = (0xB0 or ch).toByte()
+            val i = ch * 9
+            burst[i] = st; burst[i + 1] = 64; burst[i + 2] = 0       // sustain off
+            burst[i + 3] = st; burst[i + 4] = 120; burst[i + 5] = 0  // All Sound Off
+            burst[i + 6] = st; burst[i + 7] = 123; burst[i + 8] = 0  // All Notes Off
+        }
+        for (ep in endpoints.values) send(ep, burst, 0, force = true)
+        _panicSent.value = SystemClock.uptimeMillis() to endpoints.count { it.value.input != null }
+        logLines.addLast("All notes off sent to ${endpoints.size} device(s)")
+        while (logLines.size > LOG_LINES) logLines.removeFirst()
+        scheduleUiFlush()
     }
 
     /** Devices with MIDI thru echo what they receive; in a hub that would loop forever. Drop such copies. */
@@ -255,9 +386,34 @@ class MidiViewModel private constructor(private val context: Context) {
         return true
     }
 
+    // Per-message UI state, kept here on the MIDI thread and published in batches by [flushUi].
+    private var forwardCount = 0L
+    private var reverseCount = 0L
+    private val logLines = ArrayDeque<String>() // formatted on flush: the hot path only stores raw bytes
+    private val pendingLog = ArrayDeque<Pair<String, ByteArray>>()
+    private var uiFlushPending = false
+    private val flushUi = Runnable {
+        uiFlushPending = false
+        while (pendingLog.isNotEmpty()) {
+            val (prefix, msg) = pendingLog.removeFirst()
+            logLines.addLast(prefix + msg.joinToString(" ") { "%02X".format(it) })
+            if (logLines.size > LOG_LINES) logLines.removeFirst()
+        }
+        _receivedMidiMessages.value = logLines.toList()
+        _traffic.value = MidiTraffic(forwardCount, reverseCount)
+    }
+
+    private fun scheduleUiFlush() {
+        if (!uiFlushPending) {
+            uiFlushPending = true
+            midiHandler.postDelayed(flushUi, UI_FLUSH_MS)
+        }
+    }
+
     private fun log(prefix: String, msg: ByteArray) {
-        val text = prefix + msg.joinToString(" ") { "%02X".format(it) }
-        _receivedMidiMessages.value = (_receivedMidiMessages.value + text).takeLast(5)
+        pendingLog.addLast(prefix to msg)
+        if (pendingLog.size > LOG_LINES) pendingLog.removeFirst()
+        scheduleUiFlush()
     }
 
     private val _openAtBoot = MutableStateFlow(prefs.getBoolean(PREF_OPEN_AT_BOOT, false))
@@ -278,16 +434,17 @@ class MidiViewModel private constructor(private val context: Context) {
         if (enabled) saveMidiConfig() // the picks to reconnect are the ones saved in the config
         _autoConnect.value = enabled
         prefs.edit().putBoolean(PREF_AUTO_CONNECT, enabled).apply()
-        if (enabled) {
-            userDisconnected = false
-            autoAttempts = 0
-            MidiService.start(context)
-            scheduleAutoConnect()
-        } else {
-            autoJob?.cancel()
-            MidiService.stop(context)
+        if (enabled) MidiService.start(context) else MidiService.stop(context)
+        onMidiThread {
+            if (enabled) {
+                userDisconnected = false
+                autoAttempts = 0
+                scheduleAutoConnect()
+            } else {
+                autoJob?.cancel()
+            }
+            refreshStatus()
         }
-        refreshStatus()
     }
 
     init {
@@ -304,13 +461,14 @@ class MidiViewModel private constructor(private val context: Context) {
             override fun onDeviceRemoved(device: MidiDeviceInfo) {
                 _devices.value = midiManager.devices.toList()
                 // only this device drops out: the session keeps running and takes it back when replugged
+                forgetEndpoint(device.id) // note-offs for what it was playing on the others
                 endpoints.remove(device.id)?.close()
                 refreshStatus()
             }
-        }, mainHandler)
+        }, midiHandler)
 
         loadMidiConfig(prefs.getString(PREF_CONFIG, null) ?: "Default.json")
-        scheduleAutoConnect()
+        onMidiThread { scheduleAutoConnect() }
     }
 
     /** Debounced: devices of a pair rarely show up in the same instant, and a fresh USB device needs a moment. */
@@ -345,14 +503,16 @@ class MidiViewModel private constructor(private val context: Context) {
 
     /** Manual connect from the UI. */
     fun connect() {
-        userDisconnected = false
-        autoAttempts = 0
         if (_autoConnect.value) saveMidiConfig() // headless mode follows the last used picks
-        startSession()
+        onMidiThread {
+            userDisconnected = false
+            autoAttempts = 0
+            startSession()
+        }
     }
 
     /** Manual disconnect from the UI: autoconnect stays quiet until the user connects again. */
-    fun disconnect() {
+    fun disconnect() = onMidiThread {
         userDisconnected = true
         autoJob?.cancel()
         stopSession()
@@ -364,7 +524,10 @@ class MidiViewModel private constructor(private val context: Context) {
         sessionTarget = _selectedTargetName.value
         sessionActive = true
         _connectionError.value = null
-        _receivedMidiMessages.value = emptyList() // log and counters describe this session only
+        // log and counters describe this session only
+        forwardCount = 0; reverseCount = 0
+        pendingLog.clear(); logLines.clear()
+        _receivedMidiMessages.value = emptyList()
         _traffic.value = MidiTraffic()
         if (!wakeLock.isHeld) wakeLock.acquire()
         syncEndpoints()
@@ -374,6 +537,7 @@ class MidiViewModel private constructor(private val context: Context) {
         session++
         sessionActive = false
         syncJob?.cancel()
+        held.keys.toList().forEach { releaseHeld(it) } // nothing keeps sounding after Disconnect
         endpoints.values.forEach { it.close() }
         endpoints.clear()
         opening.clear()
@@ -387,7 +551,7 @@ class MidiViewModel private constructor(private val context: Context) {
         val live = midiManager.devices.toList()
         _devices.value = live
         val liveIds = live.map { it.id }.toSet()
-        endpoints.keys.filter { it !in liveIds }.forEach { endpoints.remove(it)?.close() }
+        endpoints.keys.filter { it !in liveIds }.forEach { forgetEndpoint(it); endpoints.remove(it)?.close() }
         for (info in live) {
             if (info.id in endpoints || info.id in opening) continue
             if (isSource(info) || isTarget(info)) open(info)
@@ -404,6 +568,7 @@ class MidiViewModel private constructor(private val context: Context) {
                 if (device == null) { openFailed(info, s); return@openDevice }
                 if (s != session || !sessionActive) { device.close(); return@openDevice }
                 val ep = Endpoint(info, device, deviceName(info))
+                ep.filter = filterFor(ep.name)
                 info.ports.firstOrNull { it.type == MidiDeviceInfo.PortInfo.TYPE_OUTPUT }?.let { port ->
                     ep.output = device.openOutputPort(port.portNumber)
                     ep.output?.connect(MidiFramer(receiverFor(info.id)))
@@ -414,7 +579,7 @@ class MidiViewModel private constructor(private val context: Context) {
                 endpoints[info.id] = ep
                 _connectionError.value = null
                 refreshStatus()
-            }, mainHandler)
+            }, midiHandler)
         } catch (e: Exception) {
             e.printStackTrace()
             opening -= info.id
@@ -440,6 +605,10 @@ class MidiViewModel private constructor(private val context: Context) {
         _learnedCc.value = null
     }
 
+    fun cancelLearning() {
+        _learningKnobIndex.value = null
+    }
+
     fun updateKnobSetting(pageIndex: Int, knobIndex: Int, newSettings: KnobSettings) {
         val currentConfig = _midiConfig.value
         val newPages = currentConfig.pages.toMutableList()
@@ -450,7 +619,10 @@ class MidiViewModel private constructor(private val context: Context) {
             newKnobSettings[knobIndex] = newSettings
             val newPage = page.copy(knobSettings = newKnobSettings)
             newPages[pageIndex] = newPage
-            _midiConfig.value = currentConfig.copy(pages = newPages)
+            // compare-and-set: the UI (settings screen) and the MIDI thread (MIDI learn) both write it
+            if (!_midiConfig.compareAndSet(currentConfig, currentConfig.copy(pages = newPages))) {
+                updateKnobSetting(pageIndex, knobIndex, newSettings)
+            }
         }
     }
 
@@ -462,15 +634,12 @@ class MidiViewModel private constructor(private val context: Context) {
     }
 
     /** A knob turned on screen: sends its SysEx to every target. */
-    fun onKnobValueChange(knobIndex: Int, value: Int) = setKnob(knobIndex, value, exclude = -1)
+    fun onKnobValueChange(knobIndex: Int, value: Int) = onMidiThread { setKnob(knobIndex, value, exclude = -1) }
 
     private fun setKnob(knobIndex: Int, value: Int, exclude: Int) {
-        val currentKnobValues = _knobValues.value.toMutableList()
-        if (knobIndex < currentKnobValues.size) {
-            currentKnobValues[knobIndex] = value
-            _knobValues.value = currentKnobValues
-            sendKnobSysex(knobIndex, value, exclude)
-        }
+        if (knobIndex >= _knobValues.value.size) return
+        _knobValues.update { values -> values.toMutableList().also { if (knobIndex < it.size) it[knobIndex] = value } }
+        sendKnobSysex(knobIndex, value, exclude)
     }
 
     private fun sendKnobSysex(knobIndex: Int, value: Int, exclude: Int) {
@@ -485,7 +654,8 @@ class MidiViewModel private constructor(private val context: Context) {
         }
 
         if (knobSetting == null) return
-        val sysexBytes = SysexParser.build(knobSetting.sysex, value.coerceIn(knobSetting.minValue, knobSetting.maxValue))
+        val sysexBytes = SysexParser.build(knobSetting.sysex, // min > max is allowed (an inverted knob): coerceIn would throw on the MIDI thread
+            value.coerceIn(minOf(knobSetting.minValue, knobSetting.maxValue), maxOf(knobSetting.minValue, knobSetting.maxValue)))
             ?: return
         sendToTargets(sysexBytes, 0, exclude)
     }
@@ -519,8 +689,10 @@ class MidiViewModel private constructor(private val context: Context) {
         SettingsManager.saveSettings(context, updatedConfig)
         _midiConfig.value = updatedConfig
         prefs.edit().putString(PREF_CONFIG, "${updatedConfig.configName}.json").apply() // config used by autoconnect/boot
-        autoAttempts = 0
-        refreshStatus()
+        onMidiThread {
+            autoAttempts = 0
+            refreshStatus()
+        }
     }
 
     fun updateConfigName(name: String) {
@@ -533,7 +705,7 @@ class MidiViewModel private constructor(private val context: Context) {
     private fun label(name: String?): String =
         stableName(name).removeSuffix(" MIDI 1.0").trim().ifEmpty { "?" }
 
-    /** Recomputes [bridgeStatus]. Safe from any thread: runs on the main thread. */
+    /** Recomputes [bridgeStatus]. Safe from any thread: runs on the MIDI thread. */
     private fun refreshStatus() {
         scope.launch {
             val error = _connectionError.value
@@ -594,7 +766,5 @@ class MidiViewModel private constructor(private val context: Context) {
     }
 
     /** Closes the connection without touching autoconnect state (Activity finished, no service running). */
-    fun shutdown() {
-        stopSession()
-    }
+    fun shutdown() = onMidiThread { stopSession() }
 }

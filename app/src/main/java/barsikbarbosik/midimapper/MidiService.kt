@@ -113,13 +113,14 @@ class MidiService : Service() {
 /** Starts [MidiService] after boot when autoconnect is enabled. */
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
+        val boot = intent.action == Intent.ACTION_BOOT_COMPLETED
+        if (!boot && intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
         val prefs = context.getSharedPreferences("midimapper_prefs", Context.MODE_PRIVATE)
         if (prefs.getBoolean("auto_connect", false)) {
             MidiService.start(context)
             // Optional: bring the UI up too (TV box with a screen). Android 10+ blocks activity starts from the
             // background unless the app may draw over other apps.
-            if (prefs.getBoolean("open_at_boot", false) && canOpenFromBackground(context)) {
+            if (boot && prefs.getBoolean("open_at_boot", false) && canOpenFromBackground(context)) {
                 context.startActivity(
                     Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 )

@@ -59,7 +59,7 @@ fun RotaryKnob(
                     // Map to value
                     val floatValue = min + (relativeAngle / sweepAngle) * (max - min)
 
-                    onValueChange(floatValue.roundToInt().coerceIn(min, max))
+                    onValueChange(floatValue.roundToInt().coerceIn(minOf(min, max), maxOf(min, max))) // min > max: inverted knob
                 }
             }
     ) {

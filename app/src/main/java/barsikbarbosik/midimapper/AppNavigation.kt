@@ -25,6 +25,20 @@ import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.VolumeOff
+import androidx.compose.material.icons.filled.FilterAlt
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import android.os.SystemClock
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material3.OutlinedIconButton
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
@@ -122,7 +136,9 @@ data class KnobSettings(
     var sysex: String,
     var offset: Int = 0,
     var cc: Int? = null,
-    var color: Long = 0xFF808080 // Gray
+    var color: Long = 0xFF808080, // Gray
+    /** true: an incoming CC's 0..127 is scaled onto minValue..maxValue; false: it is clamped to that range. */
+    var scale: Boolean = false
 )
 
 @Serializable
@@ -175,6 +191,9 @@ fun AppNavigation(
     val reverseRouting by midiViewModel.reverseRouting.collectAsState()
     val receivedMidiMessages by midiViewModel.receivedMidiMessages.collectAsState()
     val openAtBoot by midiViewModel.openAtBoot.collectAsState()
+    val learningKnob by midiViewModel.learningKnob.collectAsState()
+    val panicSent by midiViewModel.panicSent.collectAsState()
+    val deviceFilters by midiViewModel.deviceFilters.collectAsState()
 
     NavHost(navController = navController, startDestination = "main", modifier = modifier) {
         composable("main") {
@@ -189,6 +208,8 @@ fun AppNavigation(
                 midiConfig = midiConfig,
                 onConnect = midiViewModel::connect,
                 onDisconnect = { midiViewModel.disconnect() },
+                onPanic = { midiViewModel.panic() },
+                panicSent = panicSent,
                 reverseRouting = reverseRouting,
                 onReverseRoutingChange = midiViewModel::setReverseRouting,
                 autoConnect = autoConnect,
@@ -197,6 +218,13 @@ fun AppNavigation(
                 onOpenAtBootChange = midiViewModel::setOpenAtBoot,
                 navController = navController,
                 receivedMidiMessages = receivedMidiMessages
+            )
+        }
+        composable("devices") {
+            DevicesScreen(
+                devices = devices,
+                filters = deviceFilters,
+                onFilterChange = midiViewModel::setDeviceFilter
             )
         }
         composable("setup") {
@@ -232,6 +260,10 @@ fun AppNavigation(
                                 value
                             )
                         },
+                        learningIndex = learningKnob?.takeIf { it.first == pageIndex }?.second,
+                        bridgeActive = bridgeStatus.active,
+                        onStartLearning = { midiViewModel.startLearning(pageIndex, it) },
+                        onCancelLearning = { midiViewModel.cancelLearning() },
                         navController = navController
                     )
                 }
@@ -429,6 +461,67 @@ fun DialogTextField(
     }
 }
 
+/**
+ * Number field for the remote: [−] value [+]. OK on −/+ steps by 1, holding OK keeps stepping (faster after a
+ * while); OK on the value opens the keyboard dialog. With [allowEmpty], stepping below the range clears the value.
+ */
+@Composable
+fun NumberStepper(
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    range: IntRange,
+    modifier: Modifier = Modifier,
+    numericKeyboard: Boolean = true,
+    allowEmpty: Boolean = false
+) {
+    val current by rememberUpdatedState(value)
+    fun step(delta: Int) {
+        val n = current.trim().toIntOrNull()
+        val next = when {
+            n == null -> if (delta > 0) range.first else null
+            allowEmpty && n + delta < range.first -> null
+            else -> (n + delta).coerceIn(range)
+        }
+        onValueChange(next?.toString() ?: "")
+    }
+    @Composable
+    fun StepButton(delta: Int) {
+        OutlinedIconButton(
+            onClick = { step(delta) },
+            modifier = Modifier
+                .size(40.dp)
+                .focusOutline(CircleShape)
+                // a held OK repeats key-down events: keep stepping, by 5 after a short while
+                .onPreviewKeyEvent { e ->
+                    val ok = e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter
+                    val repeat = e.nativeKeyEvent.repeatCount
+                    if (ok && e.type == KeyEventType.KeyDown && repeat > 0) {
+                        step(if (repeat > 8) delta * 5 else delta)
+                        true
+                    } else false
+                }
+        ) {
+            Icon(if (delta < 0) Icons.Filled.Remove else Icons.Filled.Add, if (delta < 0) "Decrease" else "Increase")
+        }
+    }
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        StepButton(-1)
+        DialogTextField(
+            label = label,
+            value = value,
+            onValueChange = onValueChange,
+            modifier = Modifier.weight(1f),
+            numeric = numericKeyboard
+        )
+        StepButton(1)
+    }
+}
+
 /** Big, glanceable bridge status: coloured dot + headline, detail/error line, traffic LEDs. */
 @Composable
 fun StatusCard(status: BridgeStatus, traffic: MidiTraffic, reverseRouting: Boolean) {
@@ -499,8 +592,8 @@ fun HeadlessInfo(configName: String, savedSource: String?, savedTarget: String?)
                 Text("Ready: $what", style = MaterialTheme.typography.titleSmall, color = fg)
                 Text(
                     "Saved in \"$configName\". Starts at boot and whenever devices are plugged in, no screen " +
-                        "needed. After installing an update or force-stopping the app, open it once: until then " +
-                        "Android won't start it at boot.",
+                        "needed, and comes back by itself after an app update. After a force stop, open the app " +
+                        "once: until then Android won't start it at boot.",
                     style = MaterialTheme.typography.bodySmall, color = fg
                 )
             }
@@ -587,6 +680,8 @@ fun MainScreen(
     midiConfig: MidiConfig,
     onConnect: () -> Unit,
     onDisconnect: () -> Unit,
+    onPanic: () -> Unit,
+    panicSent: Pair<Long, Int>?,
     reverseRouting: Boolean,
     onReverseRoutingChange: (Boolean) -> Unit,
     autoConnect: Boolean,
@@ -637,19 +732,38 @@ fun MainScreen(
 
         // One button that switches between Connect and Disconnect: two separate buttons would drop the remote's
         // focus (to the top bar) every time the state flips.
-        Button(
-            onClick = {
-                if (isConnected) onDisconnect() else onConnect()
-            },
-            modifier = Modifier.fillMaxWidth().focusOutline(),
-            colors = if (isConnected) ButtonDefaults.buttonColors(
-                containerColor = MaterialTheme.colorScheme.error,
-                contentColor = MaterialTheme.colorScheme.onError
-            ) else ButtonDefaults.buttonColors()
-        ) {
-            Icon(if (isConnected) Icons.Filled.LinkOff else Icons.Filled.Link, contentDescription = null)
-            Spacer(Modifier.size(ButtonDefaults.IconSpacing))
-            Text(if (isConnected) "Disconnect" else "Connect")
+        // Panic sits next to it while the bridge runs (the Row is always there, so the remote focus stays put).
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Button(
+                onClick = {
+                    if (isConnected) onDisconnect() else onConnect()
+                },
+                modifier = Modifier.weight(1f).focusOutline(),
+                colors = if (isConnected) ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError
+                ) else ButtonDefaults.buttonColors()
+            ) {
+                Icon(if (isConnected) Icons.Filled.LinkOff else Icons.Filled.Link, contentDescription = null)
+                Spacer(Modifier.size(ButtonDefaults.IconSpacing))
+                Text(if (isConnected) "Disconnect" else "Connect")
+            }
+            if (isConnected) {
+                // confirmation on the button itself for 2 s: on a TV there is no other feedback
+                var confirm by remember { mutableStateOf<String?>(null) }
+                LaunchedEffect(panicSent) {
+                    val sent = panicSent ?: return@LaunchedEffect
+                    if (SystemClock.uptimeMillis() - sent.first > 2000) return@LaunchedEffect // old press
+                    confirm = "Sent to ${sent.second} device${if (sent.second == 1) "" else "s"} \u2713"
+                    delay(2000)
+                    confirm = null
+                }
+                OutlinedButton(onClick = onPanic, modifier = Modifier.focusOutline()) {
+                    Icon(Icons.Filled.VolumeOff, contentDescription = null)
+                    Spacer(Modifier.size(ButtonDefaults.IconSpacing))
+                    Text(confirm ?: "Panic: all notes off")
+                }
+            }
         }
 
         SwitchRow(checked = reverseRouting, onCheckedChange = onReverseRoutingChange) {
@@ -667,6 +781,15 @@ fun MainScreen(
         if (autoConnect) {
             OpenAtBootRow(openAtBoot, onOpenAtBootChange)
             HeadlessInfo(midiConfig.configName, midiConfig.selectedSourceDeviceName, midiConfig.selectedTargetDeviceName)
+        }
+
+        OutlinedButton(
+            onClick = { navController.navigate("devices") },
+            modifier = Modifier.fillMaxWidth().focusOutline()
+        ) {
+            Icon(Icons.Filled.FilterAlt, contentDescription = null)
+            Spacer(Modifier.size(ButtonDefaults.IconSpacing))
+            Text("Devices & filters")
         }
 
         Button(
@@ -699,6 +822,94 @@ fun MainScreen(
 }
 
 /** Advanced options: config save/load, knob pages. */
+/**
+ * Per-device filters: whether a device sends into / receives from the bridge, and which kinds of messages it
+ * may send. Lists the connected devices plus any device that has a filter saved (so it can be reset unplugged).
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun DevicesScreen(
+    devices: List<MidiDeviceInfo>,
+    filters: Map<String, DeviceFilter>,
+    onFilterChange: (String, DeviceFilter) -> Unit
+) {
+    val connected = devices.map {
+        it.properties.getString(MidiDeviceInfo.PROPERTY_NAME) ?: "MIDI device ${it.id}"
+    }.distinctBy { pickLabel(it) }
+    val offline = filters.keys.filter { key -> connected.none { pickLabel(it) == pickLabel(key) } }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text(
+            "Filters apply to every bridge mode and are kept for the device, whatever config is loaded. " +
+                "Panic and the automatic note-offs still reach every device.",
+            style = MaterialTheme.typography.bodySmall
+        )
+        if (connected.isEmpty() && offline.isEmpty()) {
+            Text("No MIDI devices connected.", style = MaterialTheme.typography.bodyLarge)
+        }
+        (connected.map { it to true } + offline.map { it to false }).forEach { (name, isConnected) ->
+            val f = filters.entries.firstOrNull { pickLabel(it.key) == pickLabel(name) }?.value ?: DeviceFilter()
+            val set = { nf: DeviceFilter -> onFilterChange(name, nf) }
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        pickLabel(name) + if (isConnected) "" else " (not connected)",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Text(f.summary(), style = MaterialTheme.typography.bodySmall)
+                    SwitchRow(checked = f.send, onCheckedChange = { set(f.copy(send = it)) }) {
+                        Text("Sends into the bridge")
+                    }
+                    if (f.send) {
+                        Text("Messages it may send:", style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.padding(start = 12.dp))
+                        FlowRow(
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            @Composable
+                            fun Type(label: String, on: Boolean, change: (Boolean) -> DeviceFilter) = FilterChip(
+                                selected = on,
+                                onClick = { set(change(!on)) },
+                                label = { Text(label) },
+                                leadingIcon = if (on) {
+                                    { Icon(Icons.Filled.Done, null, Modifier.size(FilterChipDefaults.IconSize)) }
+                                } else null,
+                                modifier = Modifier.focusOutline(FilterChipDefaults.shape)
+                            )
+                            Type("Notes", f.notes) { f.copy(notes = it) }
+                            Type("CC", f.cc) { f.copy(cc = it) }
+                            Type("Program change", f.program) { f.copy(program = it) }
+                            Type("Pitch bend & aftertouch", f.pitch) { f.copy(pitch = it) }
+                            Type("Clock & sync", f.clock) { f.copy(clock = it) }
+                            Type("SysEx", f.sysex) { f.copy(sysex = it) }
+                        }
+                    }
+                    SwitchRow(checked = f.receive, onCheckedChange = { set(f.copy(receive = it)) }) {
+                        Text("Receives from the bridge")
+                    }
+                    if (!f.isDefault) {
+                        TextButton(
+                            onClick = { set(DeviceFilter()) },
+                            modifier = Modifier.focusOutline()
+                        ) { Text("Reset: let everything pass") }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun SetupScreen(
     midiConfig: MidiConfig,
@@ -768,31 +979,46 @@ fun SetupScreen(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class) // BringIntoViewRequester
 @Composable
 fun KnobsScreen(
     pageIndex: Int,
     knobValues: List<Int>,
     knobSettings: List<KnobSettings>,
     onKnobValueChange: (Int, Int) -> Unit,
+    learningIndex: Int?,
+    bridgeActive: Boolean,
+    onStartLearning: (Int) -> Unit,
+    onCancelLearning: () -> Unit,
     navController: NavController
 ) {
     var isConfigurable by rememberSaveable { mutableStateOf(false) }
+    // the knob whose settings were opened: it gets the remote focus back on return
+    var lastOpened by rememberSaveable { mutableStateOf(-1) }
+    // leaving Configure mode (or this page) stops a pending MIDI-learn
+    LaunchedEffect(isConfigurable) { if (!isConfigurable && learningIndex != null) onCancelLearning() }
+    DisposableEffect(Unit) { onDispose { onCancelLearning() } }
 
-    Box(
+    // Grid and bottom bar stacked, not overlaid: a knob hidden under the bar can't be scrolled into view,
+    // and the remote's DOWN from the last row would find nothing below it.
+    Column(
         modifier = Modifier
             .fillMaxSize()
             .padding(16.dp)
     ) {
         LazyVerticalGrid(
             columns = GridCells.Fixed(4),
-            modifier = Modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(top = 10.dp, bottom = 110.dp), // top: room for the focus ring
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            contentPadding = PaddingValues(vertical = 10.dp), // room for the focus ring
             verticalArrangement = Arrangement.spacedBy(16.dp),
             horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             items(knobSettings.size) { index ->
                 val setting = knobSettings[index]
+                // scroll the whole tile (knob + name + mapping) into view when the knob gets focus, not just the knob
+                val tileInView = remember { BringIntoViewRequester() }
                 Column(
+                    modifier = Modifier.bringIntoViewRequester(tileInView),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
@@ -800,29 +1026,49 @@ fun KnobsScreen(
                     // hold for bigger steps); in Configure mode OK opens the knob settings.
                     var focused by remember { mutableStateOf(false) }
                     var editing by remember { mutableStateOf(false) }
+                    var longPressed by remember { mutableStateOf(false) } // OK held: don't also open the settings
+                    val learning = learningIndex == index
                     val currentValue = knobValues.getOrElse(index) { 0 }
+                    val focusRequester = remember { FocusRequester() }
+                    LaunchedEffect(Unit) { if (index == lastOpened) focusRequester.requestFocus() }
+                    fun openSettings() {
+                        lastOpened = index
+                        navController.navigate("page/$pageIndex/knob-settings/$index")
+                    }
+                    fun toggleLearning() = if (learning) onCancelLearning() else onStartLearning(index)
+                    LaunchedEffect(focused) { if (focused) tileInView.bringIntoView() }
                     Box(
                         modifier = Modifier
+                            .focusRequester(focusRequester)
                             .onFocusChanged {
                                 focused = it.isFocused
                                 if (!it.isFocused) editing = false
                             }
                             .onKeyEvent { e ->
+                                val ok = e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter
+                                if (isConfigurable && ok) {
+                                    // Configure mode: short OK = settings, hold OK = MIDI-learn (decided on key up / first repeat)
+                                    when {
+                                        e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0 -> longPressed = false
+                                        e.type == KeyEventType.KeyDown && !longPressed -> { longPressed = true; toggleLearning() }
+                                        e.type == KeyEventType.KeyUp && !longPressed ->
+                                            if (learning) onCancelLearning() else openSettings()
+                                    }
+                                    return@onKeyEvent true
+                                }
+                                if (isConfigurable && learning && (e.key == Key.Back || e.key == Key.Escape)) {
+                                    if (e.type == KeyEventType.KeyDown) onCancelLearning()
+                                    return@onKeyEvent true
+                                }
                                 if (e.type != KeyEventType.KeyDown) return@onKeyEvent false
                                 val step = if (e.nativeKeyEvent.repeatCount > 8) 5 else 1
                                 fun turn(delta: Int) = onKnobValueChange(
                                     index,
-                                    (currentValue + delta * step).coerceIn(setting.minValue, setting.maxValue)
+                                    (currentValue + delta * step).coerceIn(minOf(setting.minValue, setting.maxValue), maxOf(setting.minValue, setting.maxValue))
                                 )
                                 when (e.key) {
                                     Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
-                                        if (e.nativeKeyEvent.repeatCount == 0) {
-                                            if (isConfigurable) {
-                                                navController.navigate("page/$pageIndex/knob-settings/$index")
-                                            } else {
-                                                editing = !editing
-                                            }
-                                        }
+                                        if (e.nativeKeyEvent.repeatCount == 0) editing = !editing
                                         true
                                     }
                                     Key.DirectionLeft, Key.DirectionDown ->
@@ -836,20 +1082,19 @@ fun KnobsScreen(
                             }
                             .focusable()
                             .focusRing(
-                                visible = editing || focused,
+                                visible = editing || focused || learning,
                                 shape = CircleShape,
-                                color = if (editing) EditOutlineColor else FocusOutlineColor,
-                                width = if (editing) 5.dp else 3.dp,
+                                color = if (editing || learning) EditOutlineColor else FocusOutlineColor,
+                                width = if (editing || learning) 5.dp else 3.dp,
                                 gap = 2.dp // outside: the arc stroke reaches past the bounds, and a dark knob would hide an inner ring
                             )
-                            .pointerInput(isConfigurable) {
-                                detectTapGestures(
-                                    onPress = {
-                                        if (isConfigurable) {
-                                            navController.navigate("page/$pageIndex/knob-settings/$index")
-                                        }
-                                    }
-                                )
+                            .pointerInput(isConfigurable, learning) {
+                                if (isConfigurable) {
+                                    detectTapGestures(
+                                        onTap = { if (learning) onCancelLearning() else openSettings() },
+                                        onLongPress = { toggleLearning() }
+                                    )
+                                }
                             }
                     ) {
                         val circleColor = Color(setting.color)
@@ -872,20 +1117,36 @@ fun KnobsScreen(
                         )
                     }
                     Text(setting.name, style = MaterialTheme.typography.bodySmall)
+                    if (isConfigurable) {
+                        // what this knob listens to and what it sends, at a glance
+                        Text(
+                            text = when {
+                                learning && !bridgeActive -> "Connect first\u2026"
+                                learning -> "Move a control\u2026"
+                                setting.cc == null -> "no CC"
+                                setting.sysex.isNotBlank() -> "CC ${setting.cc} \u2192 SysEx"
+                                else -> "CC ${setting.cc} \u2192 thru"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = when {
+                                learning -> MidiOrange
+                                setting.cc == null -> MaterialTheme.colorScheme.outline
+                                else -> MaterialTheme.colorScheme.primary
+                            }
+                        )
+                    }
                 }
             }
         }
         Column(
             modifier = Modifier
-                .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .background(MaterialTheme.colorScheme.background)
                 .padding(top = 6.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(
-                text = if (isConfigurable) "OK on a knob: open its settings \u00B7 Done: back to playing"
-                else "OK on a knob: start/stop editing \u00B7 arrows: turn it (hold = faster) \u00B7 Back: stop editing",
+                text = if (isConfigurable) "OK on a knob: its settings \u00B7 hold OK: learn its CC from a controller \u00B7 CH+/CH\u2212: page"
+                else "OK on a knob: start/stop editing \u00B7 arrows: turn it (hold = faster) \u00B7 CH+/CH\u2212: page",
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.align(Alignment.CenterHorizontally)
             )
@@ -927,6 +1188,7 @@ fun KnobSettingsScreen(
     var sysex by remember { mutableStateOf(knobSetting.sysex) }
     var cc by remember { mutableStateOf(knobSetting.cc?.toString() ?: "") }
     var selectedColor by remember { mutableStateOf(Color(knobSetting.color)) }
+    var scale by remember { mutableStateOf(knobSetting.scale) }
 
     LaunchedEffect(learnedCc) {
         if (learnedCc != null) {
@@ -955,25 +1217,27 @@ fun KnobSettingsScreen(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            DialogTextField(
+            NumberStepper(
                 label = "Min Value",
                 value = minValue,
                 onValueChange = { minValue = it },
-                modifier = Modifier.weight(1f),
-                numeric = true
+                range = 0..127,
+                modifier = Modifier.weight(1f)
             )
-            DialogTextField(
+            NumberStepper(
                 label = "Max Value",
                 value = maxValue,
                 onValueChange = { maxValue = it },
-                modifier = Modifier.weight(1f),
-                numeric = true
+                range = 0..127,
+                modifier = Modifier.weight(1f)
             )
-            DialogTextField(
+            NumberStepper(
                 label = "Offset",
                 value = offset,
                 onValueChange = { offset = it },
-                modifier = Modifier.weight(1f) // text keyboard: offset may be negative
+                range = -127..127,
+                modifier = Modifier.weight(1f),
+                numericKeyboard = false // text keyboard: offset may be negative
             )
         }
 
@@ -1015,12 +1279,13 @@ fun KnobSettingsScreen(
             horizontalArrangement = Arrangement.spacedBy(16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            DialogTextField(
+            NumberStepper(
                 label = "MIDI CC",
                 value = cc,
                 onValueChange = { cc = it },
+                range = 0..127,
                 modifier = Modifier.weight(1f),
-                numeric = true
+                allowEmpty = true // below 0 = no CC
             )
             Button(
                 onClick = { onStartLearning(knobIndex) },
@@ -1030,6 +1295,14 @@ fun KnobSettingsScreen(
                 Spacer(Modifier.size(ButtonDefaults.IconSpacing))
                 Text("Map Incoming Event")
             }
+        }
+        SwitchRow(checked = scale, onCheckedChange = { scale = it }) {
+            Text("Scale controller 0\u2013127 to Min\u2013Max")
+            Text(
+                if (scale) "The controller's whole travel covers ${minValue.ifBlank { "0" }}\u2013${maxValue.ifBlank { "127" }}."
+                else "Off: the controller's value is used as is and clamped to Min\u2013Max.",
+                style = MaterialTheme.typography.bodySmall
+            )
         }
 
         HorizontalDivider()
@@ -1058,7 +1331,8 @@ fun KnobSettingsScreen(
                         sysex = sysex,
                         offset = offset.toIntOrNull() ?: 0,
                         cc = cc.toIntOrNull(),
-                        color = selectedColor.toArgb().toLong()
+                        color = selectedColor.toArgb().toLong(),
+                        scale = scale
                     )
                     onSave(newSettings)
                     navController.popBackStack()

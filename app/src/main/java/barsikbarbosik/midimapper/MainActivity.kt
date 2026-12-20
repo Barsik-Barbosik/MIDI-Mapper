@@ -1,6 +1,8 @@
 package barsikbarbosik.midimapper
 
 import android.os.Bundle
+import android.view.KeyEvent
+import androidx.compose.runtime.SideEffect
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -40,6 +42,26 @@ private val DisabledOnBar = Color.White.copy(alpha = 0.38f)
 class MainActivity : ComponentActivity() {
     private val viewModel by lazy { MidiViewModel.get(this) }
 
+    /** Next (+1) / previous (−1) page; set by the composition, null where page keys don't apply. */
+    private var pageStep: ((Int) -> Unit)? = null
+
+    // Remote: CH+/CH−, Page Up/Down, L1/R1 and media next/previous flip pages, wherever the focus is.
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val delta = when (event.keyCode) {
+            KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_PAGE_DOWN, KeyEvent.KEYCODE_BUTTON_R1,
+            KeyEvent.KEYCODE_MEDIA_NEXT -> 1
+            KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_PAGE_UP, KeyEvent.KEYCODE_BUTTON_L1,
+            KeyEvent.KEYCODE_MEDIA_PREVIOUS -> -1
+            else -> 0
+        }
+        val step = pageStep
+        if (delta != 0 && step != null) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) step(delta)
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
     override fun onDestroy() {
         super.onDestroy()
         // Without autoconnect nothing keeps the process alive: keep the old behaviour of closing the MIDI ports.
@@ -67,6 +89,26 @@ class MainActivity : ComponentActivity() {
                 val isPage = route?.startsWith("page/") == true
                 val pageIndex = if (isPage) currentBackStackEntry?.arguments?.getInt("pageIndex") else null
 
+                val canPrev = pageIndex != null
+                val canNext = (pageIndex != null && pageIndex < pageCount - 1) || (pageIndex == null && route == "main" && pageCount > 0)
+                val goPrev = {
+                    when {
+                        pageIndex != null && pageIndex > 0 -> navController.navigate("page/${pageIndex - 1}")
+                        pageIndex == 0 -> navController.navigate("main")
+                    }
+                }
+                val goNext = {
+                    when {
+                        pageIndex != null && pageIndex < pageCount - 1 -> navController.navigate("page/${pageIndex + 1}")
+                        pageIndex == null && route == "main" && pageCount > 0 -> navController.navigate("page/0")
+                    }
+                }
+                SideEffect {
+                    pageStep = if (isPage || route == "main") {
+                        { d -> if (d > 0) { if (canNext) goNext() } else if (canPrev) goPrev() }
+                    } else null
+                }
+
                 val title = when {
                     pageIndex != null -> midiConfig.pages.getOrNull(pageIndex)?.name
                     route != null -> route.replaceFirstChar { it.uppercase() }
@@ -90,38 +132,23 @@ class MainActivity : ComponentActivity() {
                                     )
                                     IconButton(
                                         modifier = Modifier.focusOutline(CircleShape, color = Color.White, width = 3.dp),
-                                        onClick = {
-                                            when {
-                                                pageIndex != null && pageIndex > 0 -> navController.navigate("page/${pageIndex - 1}")
-                                                pageIndex == 0 -> navController.navigate("main")
-                                            }
-                                        },
-                                        enabled = pageIndex != null
+                                        onClick = { goPrev() },
+                                        enabled = canPrev
                                     ) {
                                         Icon(
                                             Icons.Filled.ArrowBack, "Back",
-                                            tint = if (pageIndex != null) Color.White else DisabledOnBar
+                                            tint = if (canPrev) Color.White else DisabledOnBar
                                         )
                                     }
                                     IconButton(
                                         modifier = Modifier.focusOutline(CircleShape, color = Color.White, width = 3.dp),
-                                        onClick = {
-                                            when {
-                                                pageIndex != null && pageIndex < pageCount - 1 -> navController.navigate(
-                                                    "page/${pageIndex + 1}"
-                                                )
-
-                                                pageIndex == null && route == "main" && pageCount > 0 -> navController.navigate(
-                                                    "page/0"
-                                                )
-                                            }
-                                        },
-                                        enabled = (pageIndex != null && pageIndex < pageCount - 1) || (pageIndex == null && route == "main" && pageCount > 0)
+                                        onClick = { goNext() },
+                                        enabled = canNext
                                     ) {
                                         Icon(
                                             Icons.Filled.ArrowForward,
                                             "Forward",
-                                            tint = if ((pageIndex != null && pageIndex < pageCount - 1) || (pageIndex == null && route == "main" && pageCount > 0)) Color.White else DisabledOnBar
+                                            tint = if (canNext) Color.White else DisabledOnBar
                                         )
                                     }
                                 }
