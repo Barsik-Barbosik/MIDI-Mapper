@@ -78,6 +78,8 @@ private val LABEL_HEIGHT = 36.dp  // name + mapping line under a knob
 /**
  * A page of knobs, sized so the whole page fits the screen (no scrolling on a TV); on a narrow screen it falls
  * back to a scrolling grid. Header: page chips (switch page) and the Configure / Done toggle.
+ * Switching pages keeps this screen and its tiles (the grid reuses them by index), only their settings and
+ * values change: much faster than a new screen per page on the TV box.
  */
 @Composable
 fun KnobsScreen(
@@ -164,6 +166,7 @@ fun KnobsScreen(
                 items(knobSettings.size) { index ->
                     KnobTile(
                         index = index,
+                        page = pageIndex,
                         setting = knobSettings[index],
                         value = knobValues.getOrElse(index) { 0 },
                         knobSize = knobSize,
@@ -174,7 +177,7 @@ fun KnobsScreen(
                         onValueChange = { onKnobValueChange(index, it) },
                         onOpenSettings = {
                             lastOpened = index
-                            navController.navigate("page/$pageIndex/knob-settings/$index")
+                            navController.navigate("knob-settings/$pageIndex/$index")
                         },
                         onStartLearning = { onStartLearning(index) },
                         onCancelLearning = onCancelLearning
@@ -189,6 +192,7 @@ fun KnobsScreen(
 @Composable
 private fun KnobTile(
     index: Int,
+    page: Int,
     setting: KnobSettings,
     value: Int,
     knobSize: Dp,
@@ -211,8 +215,9 @@ private fun KnobTile(
         // Remote control: focus a knob with the arrows, OK = start/stop editing (arrows then turn it,
         // hold for bigger steps); in Configure mode OK opens the knob settings, holding OK starts MIDI-learn.
         var focused by remember { mutableStateOf(false) }
-        var editing by remember { mutableStateOf(false) }
-        var longPressed by remember { mutableStateOf(false) } // OK held: don't also open the settings
+        // per page: after a page flip the arrows must not turn the knob that took this tile's place
+        var editing by remember(page) { mutableStateOf(false) }
+        var longPressed by remember(page) { mutableStateOf(false) } // OK held: don't also open the settings
         val focusRequester = remember { FocusRequester() }
         LaunchedEffect(Unit) { if (refocus) focusRequester.requestFocus() }
         fun toggleLearning() = if (learning) onCancelLearning() else onStartLearning()

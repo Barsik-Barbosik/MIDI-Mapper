@@ -26,19 +26,35 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
+      # A fixed signing key, so every CI APK installs over the previous one (and over local builds) without
+      # uninstalling, which would delete the configs. Secret DEBUG_KEYSTORE_BASE64 = base64 of the developer's
+      # ~/.android/debug.keystore; Gradle signs with it as the debug key. Without the secret (e.g. a fork's PR)
+      # Gradle makes a throwaway key, and that APK can't update an installed app.
+      - name: Install signing key
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            mkdir -p ~/.android
+            echo "$DEBUG_KEYSTORE_BASE64" | base64 -d > ~/.android/debug.keystore
+          else
+            echo "::warning::DEBUG_KEYSTORE_BASE64 is not set: the APK gets a throwaway key and won't update an installed app"
+          fi
+
       - name: Unit tests
         run: ./gradlew testDebugUnitTest
 
+      # Release build (R8-optimized, signed with the debug key): the debug build is far too slow on a TV box
       - name: Build with Gradle
-        run: ./gradlew assembleDebug
+        run: ./gradlew assembleRelease
 
-      # Create a draft pre-release on GitHub
+      # Create a pre-release on GitHub
       - name: Create Release
         id: create_release
         uses: actions/create-release@v1
         with:
-          tag_name: debug-${{ github.run_number }}
-          release_name: Debug Build ${{ github.run_number }}
+          tag_name: build-${{ github.run_number }}
+          release_name: Build ${{ github.run_number }}
           draft: false
           prerelease: true
         env:
@@ -49,8 +65,8 @@ jobs:
         uses: actions/upload-release-asset@v1
         with:
           upload_url: ${{ steps.create_release.outputs.upload_url }}
-          asset_path: app/build/outputs/apk/debug/app-debug.apk
-          asset_name: MIDI-Mapper-debug.apk
+          asset_path: app/build/outputs/apk/release/app-release.apk
+          asset_name: MIDI-Mapper.apk
           asset_content_type: application/vnd.android.package-archive
         env:
           GITHUB_TOKEN: ${{ secrets.REPO_PAT }}

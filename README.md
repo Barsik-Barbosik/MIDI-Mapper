@@ -35,13 +35,13 @@ Android app that works as a MIDI host and bridge. It listens to MIDI controllers
 
 ## Status
 
-Work in progress. Debug builds of every commit are published on the [GitHub Releases page](https://github.com/Barsik-Barbosik/MIDI-Mapper/releases). The version (`1.0.<n>`, n = number of commits) is shown at the bottom of the Setup screen.
+Work in progress. Builds of every commit are published on the [GitHub Releases page](https://github.com/Barsik-Barbosik/MIDI-Mapper/releases). The version (`1.0.<n>`, n = number of commits) is shown at the bottom of the Setup screen.
 
 Requires Android 6.0 (Marshmallow) or later and a device with USB host (OTG) support. Emulators have no MIDI hardware.
 
 ## How to Use
 
-1.  Download the latest debug APK from the [GitHub Releases page](https://github.com/Barsik-Barbosik/MIDI-Mapper/releases) and install it.
+1.  Download the latest APK (`MIDI-Mapper.apk`) from the [GitHub Releases page](https://github.com/Barsik-Barbosik/MIDI-Mapper/releases) and install it. Newer builds install over it and keep configs and settings.
 2.  Connect your MIDI devices (USB OTG adapter or hub, or Bluetooth MIDI).
 3.  Open MIDI-Mapper. On **Home**, leave From and To on "Any connected device" to bridge everything, or pick devices, then press **Connect**. Incoming messages show in the MIDI monitor on the right.
 4.  To map a controller knob: open **Knobs**, press **Configure**, then hold a knob (long-press, or hold OK on the remote) and move the control on your controller.
@@ -58,11 +58,14 @@ Not sure what something does? Select it: the line at the bottom of the screen ex
 
 The box then bridges the devices from power-on, without a screen.
 
+Some boxes go to sleep after a while and reboot when woken. The bridge comes back by itself after the reboot, but to keep the box awake longer, raise its sleep timeout, e.g. to 8 hours: `adb shell settings put system screen_off_timeout 28800000`.
+
 ## Building from Source
 
 1.  Clone the repository: `git clone https://github.com/Barsik-Barbosik/MIDI-Mapper.git`
-2.  Open the project in Android Studio and let Gradle sync, or build from the command line with JDK 17: `./gradlew assembleDebug` (APK in `app/build/outputs/apk/debug/`).
+2.  Open the project in Android Studio and let Gradle sync, or build from the command line with JDK 17: `./gradlew assembleRelease` (APK in `app/build/outputs/apk/release/`). The release build is R8-optimized and signed with the debug key; use it on a TV box, where the debug build (`assembleDebug`) is several times slower.
 3.  Unit tests: `./gradlew testDebugUnitTest`. CI runs them before every build.
+4.  CI (`.github/workflows/android-build.yml`) publishes a release APK for every push to `master`. It signs with the key from the `DEBUG_KEYSTORE_BASE64` secret (the base64 of the developer's `~/.android/debug.keystore`), so CI and local builds share one signature and install over each other. Without the secret, CI signs with a throwaway key and its APK can't update an installed app.
 
 ## License
 

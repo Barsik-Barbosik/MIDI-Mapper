@@ -111,21 +111,27 @@ class MainActivity : ComponentActivity() {
 
                 val route = currentBackStackEntry?.destination?.route
                 val pageCount = midiConfig.pages.size
-                val pageIndex = if (route?.startsWith("page/") == true) currentBackStackEntry?.arguments?.getInt("pageIndex") else null
-                // "Knobs" in the rail reopens the page seen last
-                var lastPage by rememberSaveable { mutableIntStateOf(0) }
-                LaunchedEffect(pageIndex) { if (pageIndex != null) lastPage = pageIndex }
+                // the page shown on the knobs screen (kept while away, so "Knobs" in the rail reopens it);
+                // a page flip only changes this, the screen stays and swaps its knobs
+                var knobPage by rememberSaveable { mutableIntStateOf(0) }
+                val shownPage = knobPage.coerceIn(0, maxOf(0, pageCount - 1))
+                val showPage = { p: Int ->
+                    if (p != shownPage) viewModel.cancelLearning() // a pending MIDI-learn belongs to the old page
+                    knobPage = p
+                }
+                val onKnobs = route == "knobs"
+                val pageIndex = if (onKnobs || route?.startsWith("knob-settings/") == true) shownPage else null
 
                 SideEffect {
                     pageStep = when {
-                        route == "page/{pageIndex}" && pageIndex != null -> { d ->
+                        onKnobs -> { d ->
                             when {
-                                d > 0 && pageIndex < pageCount - 1 -> navController.goTo("page/${pageIndex + 1}")
-                                d < 0 && pageIndex > 0 -> navController.goTo("page/${pageIndex - 1}")
+                                d > 0 && shownPage < pageCount - 1 -> showPage(shownPage + 1)
+                                d < 0 && shownPage > 0 -> showPage(shownPage - 1)
                                 d < 0 -> navController.goTo("main")
                             }
                         }
-                        route == "main" -> { d -> if (d > 0 && pageCount > 0) navController.goTo("page/0") }
+                        route == "main" -> { d -> if (d > 0 && pageCount > 0) { showPage(0); navController.goTo("knobs") } }
                         else -> null
                     }
                 }
@@ -134,7 +140,7 @@ class MainActivity : ComponentActivity() {
                     route == "main" -> Destination.HOME
                     route == "devices" -> Destination.DEVICES
                     route == "setup" -> Destination.SETUP
-                    route?.startsWith("page/") == true -> Destination.KNOBS
+                    pageIndex != null -> Destination.KNOBS
                     else -> null
                 }
                 val title = when {
@@ -146,7 +152,7 @@ class MainActivity : ComponentActivity() {
                 val onNavigate = { d: Destination ->
                     when (d) {
                         Destination.HOME -> navController.goTo("main")
-                        Destination.KNOBS -> navController.goTo("page/${lastPage.coerceIn(0, maxOf(0, pageCount - 1))}")
+                        Destination.KNOBS -> navController.goTo("knobs")
                         Destination.DEVICES -> navController.goTo("devices")
                         Destination.SETUP -> navController.goTo("setup")
                     }
@@ -191,7 +197,9 @@ class MainActivity : ComponentActivity() {
                                         AppNavigation(
                                             modifier = Modifier.fillMaxSize(),
                                             midiViewModel = viewModel,
-                                            navController = navController
+                                            navController = navController,
+                                            knobPage = shownPage,
+                                            onKnobPageChange = showPage
                                         )
                                         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
                                     }

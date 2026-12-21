@@ -68,20 +68,22 @@ data class MidiConfig(
 )
 
 /**
- * Goes to a top-level screen or a knob page without growing the back stack: Home stays at the bottom, so Back
- * from any of them returns Home (and Back on Home leaves the app).
+ * Goes to a top-level screen without growing the back stack: Home stays at the bottom, so Back from any of them
+ * returns Home (and Back on Home leaves the app).
  */
 fun NavController.goTo(route: String) = navigate(route) {
     popUpTo("main")
-    // not for pages: single-top would reuse the open page's entry (and its knob state) for another page
-    launchSingleTop = !route.startsWith("page/")
+    launchSingleTop = true
 }
 
 @Composable
 fun AppNavigation(
     modifier: Modifier = Modifier,
     midiViewModel: MidiViewModel,
-    navController: NavHostController
+    navController: NavHostController,
+    /** The knob page shown on the "knobs" screen: flipping pages swaps it there, no navigation (that was slow). */
+    knobPage: Int,
+    onKnobPageChange: (Int) -> Unit
 ) {
     val autoConnect by midiViewModel.autoConnect.collectAsState()
     val devices by midiViewModel.devices.collectAsState()
@@ -147,21 +149,18 @@ fun AppNavigation(
                 onMovePage = { from, to -> midiViewModel.movePage(from, to) },
                 onRenamePage = { index, name -> midiViewModel.renamePage(index, name) },
                 onDeletePage = { midiViewModel.deletePage(it) },
-                navController = navController
+                onOpenPage = { onKnobPageChange(it); navController.navigate("knobs") }
             )
         }
-        composable(
-            "page/{pageIndex}",
-            arguments = listOf(navArgument("pageIndex") { type = NavType.IntType })
-        ) { backStackEntry ->
-            val pageIndex = backStackEntry.arguments?.getInt("pageIndex") ?: return@composable
+        composable("knobs") {
+            val pageIndex = knobPage.coerceIn(0, maxOf(0, midiConfig.pages.size - 1))
             val page = midiConfig.pages.getOrNull(pageIndex) ?: return@composable
             val knobsBefore = midiConfig.pages.take(pageIndex).sumOf { it.knobSettings.size }
             val pageKnobValues = knobValues.drop(knobsBefore).take(page.knobSettings.size)
             KnobsScreen(
                 pages = midiConfig.pages,
                 pageIndex = pageIndex,
-                onGoToPage = { navController.goTo("page/$it") },
+                onGoToPage = onKnobPageChange,
                 knobValues = pageKnobValues,
                 knobSettings = page.knobSettings,
                 onKnobValueChange = { index, value -> midiViewModel.onKnobValueChange(knobsBefore + index, value) },
@@ -173,7 +172,7 @@ fun AppNavigation(
             )
         }
         composable(
-            "page/{pageIndex}/knob-settings/{knobIndex}",
+            "knob-settings/{pageIndex}/{knobIndex}",
             arguments = listOf(
                 navArgument("pageIndex") { type = NavType.IntType },
                 navArgument("knobIndex") { type = NavType.IntType }

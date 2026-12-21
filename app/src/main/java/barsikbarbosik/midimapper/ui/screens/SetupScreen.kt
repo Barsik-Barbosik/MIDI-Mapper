@@ -52,7 +52,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.navigation.NavController
 import barsikbarbosik.midimapper.BuildConfig
 import barsikbarbosik.midimapper.ConfigFiles
 import barsikbarbosik.midimapper.MidiConfig
@@ -93,7 +92,7 @@ fun SetupScreen(
     onMovePage: (from: Int, to: Int) -> Unit,
     onRenamePage: (Int, String) -> Unit,
     onDeletePage: (Int) -> Unit,
-    navController: NavController
+    onOpenPage: (Int) -> Unit
 ) {
     val notify = LocalNotify.current
     var renaming by remember { mutableStateOf<Int?>(null) }
@@ -232,7 +231,7 @@ fun SetupScreen(
                 }
                 Section("Pages", Modifier.weight(1f).fillMaxHeight()) {
                     PagesList(
-                        midiConfig, onAddPage, onMovePage, addPageFocus, navController,
+                        midiConfig, onAddPage, onMovePage, addPageFocus, onOpenPage,
                         onRename = { renaming = it }, onDelete = { deletingPage = it },
                         listModifier = Modifier.weight(1f)
                     )
@@ -246,7 +245,7 @@ fun SetupScreen(
                 configCard(Modifier.fillMaxWidth())
                 Section("Pages", Modifier.fillMaxWidth()) {
                     PagesList(
-                        midiConfig, onAddPage, onMovePage, addPageFocus, navController,
+                        midiConfig, onAddPage, onMovePage, addPageFocus, onOpenPage,
                         onRename = { renaming = it }, onDelete = { deletingPage = it },
                         listModifier = Modifier.heightIn(max = 320.dp)
                     )
@@ -336,7 +335,7 @@ private fun ColumnScope.PagesList(
     onAddPage: () -> Unit,
     onMovePage: (from: Int, to: Int) -> Unit,
     addPageFocus: FocusRequester,
-    navController: NavController,
+    onOpenPage: (Int) -> Unit,
     onRename: (Int) -> Unit,
     onDelete: (Int) -> Unit,
     listModifier: Modifier
@@ -354,7 +353,7 @@ private fun ColumnScope.PagesList(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 OutlinedButton(
-                    onClick = { navController.navigate("page/$index") },
+                    onClick = { onOpenPage(index) },
                     modifier = Modifier.weight(1f).focusOutline().hint("Opens the page's knobs."),
                     contentPadding = PaddingValues(horizontal = 12.dp)
                 ) {
