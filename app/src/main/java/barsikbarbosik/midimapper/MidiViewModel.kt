@@ -89,7 +89,7 @@ class MidiViewModel private constructor(private val context: Context) {
         private const val ECHO_WINDOW_MS = 50L // a copy of what we just sent to a device, coming back from it, is an echo
         private const val ECHO_HISTORY = 32
         private const val UI_FLUSH_MS = 100L    // log + traffic counters reach the UI at most 10 times a second
-        private const val LOG_LINES = 5
+        private const val LOG_LINES = 40 // Home's monitor shows as many as fit
     }
 
     // The MIDI thread. AUDIO priority: may preempt the UI, like an audio app's mixer thread.

@@ -30,7 +30,8 @@ Android app that works as a MIDI host and bridge. It listens to MIDI controllers
 *   **Auto-connect:** a background service keeps the bridge running, reconnects devices when they are plugged in, starts at boot and comes back by itself after an app update.
 *   **Open the app after boot** (optional), e.g. to see the status on a TV.
 *   **TV remote friendly:** everything works with the D-pad and OK. On knob pages, CH+/CH−, Page Up/Down, L1/R1 or media next/previous switch pages.
-*   **Status at a glance:** a status card with activity lights on the Home screen, mirrored in the notification.
+*   **Status at a glance:** a status strip with activity lights on every screen, mirrored in the notification.
+*   **Made for a TV screen:** every screen fits a 720p TV without scrolling: navigation on the left (Home, Knobs, Devices, Setup, and Panic while the bridge runs), a live MIDI monitor on Home, and a help line at the bottom that explains whatever is selected.
 
 ## Status
 
@@ -42,15 +43,17 @@ Requires Android 6.0 (Marshmallow) or later and a device with USB host (OTG) sup
 
 1.  Download the latest debug APK from the [GitHub Releases page](https://github.com/Barsik-Barbosik/MIDI-Mapper/releases) and install it.
 2.  Connect your MIDI devices (USB OTG adapter or hub, or Bluetooth MIDI).
-3.  Open MIDI-Mapper. Leave Source and Target on "Any connected device" to bridge everything, or pick devices, then press **Connect**.
-4.  To map a controller knob: open **Setup**, open a page, press **Configure**, then hold a knob (long-press, or hold OK on the remote) and move the control on your controller.
-5.  Short-press the knob to open its settings: enter the SysEx template (e.g. `F0 ... vv F7`), Min/Max, channel and color, and save.
-6.  Moving the mapped control now sends the SysEx to the target. Press **Save config** in Setup to keep the mapping.
+3.  Open MIDI-Mapper. On **Home**, leave From and To on "Any connected device" to bridge everything, or pick devices, then press **Connect**. Incoming messages show in the MIDI monitor on the right.
+4.  To map a controller knob: open **Knobs**, press **Configure**, then hold a knob (long-press, or hold OK on the remote) and move the control on your controller.
+5.  Short-press the knob to open its settings: enter the SysEx template (e.g. `F0 ... vv F7`), Min/Max, channel and colour, and save.
+6.  Moving the mapped control now sends the SysEx to the target. Press **Save** in **Setup** to keep the mapping.
+
+Not sure what something does? Select it: the line at the bottom of the screen explains it.
 
 ### Running headless on a TV box
 
 1.  Install the APK and open the app once (Android only starts an app at boot after it has been opened at least once).
-2.  Choose the devices (or keep "Any connected device") and switch **Auto-connect** on.
+2.  Choose the devices (or keep "Any connected device") and switch **Auto-connect** on (Home).
 3.  Optionally switch on **Open the app after boot**. On Android 10 and later this needs the "Display over other apps" permission; if the box has no settings screen for it, grant it with adb: `adb shell appops set barsikbarbosik.midimapper SYSTEM_ALERT_WINDOW allow`.
 
 The box then bridges the devices from power-on, without a screen.
