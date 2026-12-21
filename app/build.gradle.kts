@@ -5,6 +5,16 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization") version "1.9.22"
 }
 
+// Version = number of commits, the same for a CI build and a local build of one commit, and always growing,
+// so an APK built anywhere installs over an older one. CI must check out the full history (fetch-depth: 0).
+val commitCount: Int = try {
+    providers.exec { commandLine("git", "rev-list", "--count", "HEAD") }
+        .standardOutput.asText.get().trim().toInt()
+} catch (e: Exception) {
+    1 // no git (e.g. a source zip)
+}
+val ciRun: String? = System.getenv("GITHUB_RUN_NUMBER")
+
 android {
     namespace = "barsikbarbosik.midimapper"
     compileSdk {
@@ -15,8 +25,8 @@ android {
         applicationId = "barsikbarbosik.midimapper"
         minSdk = 23
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = commitCount
+        versionName = "1.0.$commitCount" + (if (ciRun != null) " (CI build $ciRun)" else "-local")
     }
 
     buildTypes {
@@ -37,6 +47,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true // BuildConfig.VERSION_NAME, shown in Setup
     }
 }
 

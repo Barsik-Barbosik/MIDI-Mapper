@@ -51,6 +51,12 @@ import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.NoteAdd
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Upload
+import androidx.compose.material.icons.filled.Usb
+import androidx.compose.material.icons.filled.Download
+import android.content.ActivityNotFoundException
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.ArrowDownward
@@ -112,6 +118,8 @@ import androidx.compose.ui.platform.LocalView
 import android.content.Context
 import android.view.inputmethod.InputMethodManager
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.navigation.NavController
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
@@ -243,6 +251,13 @@ fun AppNavigation(
                 onSaveConfig = { midiViewModel.saveMidiConfig() },
                 onLoadConfig = { midiViewModel.loadMidiConfig(midiViewModel.configFileName(it)) },
                 onDeleteConfig = { midiViewModel.deleteConfig(it) },
+                onExportConfig = { midiViewModel.exportConfig(it) },
+                onImportConfig = { midiViewModel.importConfig(it) },
+                onExportToUsb = { midiViewModel.exportToUsb() },
+                resendKnobs = midiViewModel.resendKnobs.collectAsState().value,
+                onResendKnobsChange = { midiViewModel.setResendKnobs(it) },
+                usbConfigFiles = { midiViewModel.usbConfigFiles() },
+                onImportFromUsb = { midiViewModel.importFromUsb(it) },
                 getAvailableConfigs = { midiViewModel.getAvailableConfigs() },
                 onAddPage = { midiViewModel.addPage() },
                 onMovePage = { from, to -> midiViewModel.movePage(from, to) },
@@ -334,10 +349,22 @@ fun PickerButton(
         Text(buttonText)
     }
     if (open) {
-        val names = items()
+        PickerDialog(
+            title = title,
+            names = items(),
+            onPick = { index -> open = false; onPick(index, items().getOrElse(index) { "" }) },
+            onDismiss = { open = false }
+        )
+    }
+}
+
+/** The list dialog of [PickerButton]: focusable rows, the first one focused; Back or Cancel closes it. */
+@Composable
+fun PickerDialog(title: String, names: List<String>, onPick: (index: Int) -> Unit, onDismiss: () -> Unit) {
+    run {
         val firstFocus = remember { FocusRequester() }
         AlertDialog(
-            onDismissRequest = { open = false },
+            onDismissRequest = onDismiss,
             title = { Text(title) },
             text = {
                 if (names.isEmpty()) {
@@ -346,10 +373,7 @@ fun PickerButton(
                     Column(Modifier.verticalScroll(rememberScrollState()).padding(8.dp)) {
                         names.forEachIndexed { index, name ->
                             TextButton(
-                                onClick = {
-                                    onPick(index, name)
-                                    open = false
-                                },
+                                onClick = { onPick(index) },
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .focusOutline()
@@ -362,7 +386,7 @@ fun PickerButton(
                     LaunchedEffect(Unit) { firstFocus.requestFocus() }
                 }
             },
-            confirmButton = { TextButton(onClick = { open = false }, modifier = Modifier.focusOutline()) { Text("Cancel") } }
+            confirmButton = { TextButton(onClick = onDismiss, modifier = Modifier.focusOutline()) { Text("Cancel") } }
         )
     }
 }
@@ -975,6 +999,13 @@ fun SetupScreen(
     onSaveConfig: () -> Unit,
     onLoadConfig: (String) -> Unit,
     onDeleteConfig: (String) -> Boolean,
+    onExportConfig: suspend (Uri) -> String,
+    onImportConfig: suspend (Uri) -> String,
+    onExportToUsb: suspend () -> String,
+    resendKnobs: Boolean,
+    onResendKnobsChange: (Boolean) -> Unit,
+    usbConfigFiles: suspend () -> List<java.io.File>,
+    onImportFromUsb: suspend (java.io.File) -> String,
     getAvailableConfigs: () -> List<String>,
     onAddPage: () -> Unit,
     onMovePage: (from: Int, to: Int) -> Unit,
@@ -986,6 +1017,24 @@ fun SetupScreen(
     var deletingPage by remember { mutableStateOf<Int?>(null) }
     var deletingConfig by remember { mutableStateOf<String?>(null) }
     var configMessage by remember { mutableStateOf<String?>(null) }
+    // Export / import through the system file picker: a USB stick shows up there once plugged in.
+    val ioScope = rememberCoroutineScope()
+    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) ioScope.launch { configMessage = onExportConfig(uri) }
+    }
+    // */*: many pickers (and USB sticks) don't know the JSON type and would grey the file out
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) ioScope.launch { configMessage = onImportConfig(uri) }
+    }
+    // USB import: the app's own list (remote friendly), filled when the button is pressed
+    var usbFiles by remember { mutableStateOf<List<java.io.File>?>(null) }
+
+    fun launchPicker(start: () -> Unit) = try {
+        start()
+    } catch (e: ActivityNotFoundException) {
+        configMessage = "This device has no file picker (Android's \"Files\" / DocumentsUI app is missing)"
+    }
+
     // a deleted row took the remote focus with it: hand it to "Add page" instead of the top bar
     val addPageFocus = remember { FocusRequester() }
     var refocusAfterDelete by remember { mutableStateOf(false) }
@@ -1038,6 +1087,56 @@ fun SetupScreen(
                 icon = Icons.Filled.Delete
             )
         }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            OutlinedButton(
+                onClick = { launchPicker { exportLauncher.launch(ConfigFiles.fileNameFor(midiConfig.configName)) } },
+                modifier = Modifier.weight(1f).focusOutline()
+            ) {
+                Icon(Icons.Filled.Upload, contentDescription = null)
+                Spacer(Modifier.size(ButtonDefaults.IconSpacing))
+                Text("Export to file…")
+            }
+            OutlinedButton(
+                onClick = { launchPicker { importLauncher.launch(arrayOf("application/json", "text/plain", "application/octet-stream", "*/*")) } },
+                modifier = Modifier.weight(1f).focusOutline()
+            ) {
+                Icon(Icons.Filled.Download, contentDescription = null)
+                Spacer(Modifier.size(ButtonDefaults.IconSpacing))
+                Text("Import from file…")
+            }
+        }
+        // The system file picker above can't be used with a TV remote: these go straight to a USB stick.
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            OutlinedButton(
+                onClick = { ioScope.launch { configMessage = onExportToUsb() } },
+                modifier = Modifier.weight(1f).focusOutline()
+            ) {
+                Icon(Icons.Filled.Usb, contentDescription = null)
+                Spacer(Modifier.size(ButtonDefaults.IconSpacing))
+                Text("Export to USB stick")
+            }
+            OutlinedButton(
+                onClick = {
+                    ioScope.launch {
+                        val files = usbConfigFiles()
+                        if (files.isEmpty()) configMessage = "No config files on a USB stick (they go in Android/data/" +
+                            "barsikbarbosik.midimapper/files on the stick)"
+                        else usbFiles = files
+                    }
+                },
+                modifier = Modifier.weight(1f).focusOutline()
+            ) {
+                Icon(Icons.Filled.Usb, contentDescription = null)
+                Spacer(Modifier.size(ButtonDefaults.IconSpacing))
+                Text("Import from USB stick")
+            }
+        }
         Text(
             configMessage ?: if (unsaved) {
                 "Unsaved changes: Save config keeps them after a restart. Saving under a new name keeps the old file too."
@@ -1052,6 +1151,15 @@ fun SetupScreen(
         HorizontalDivider()
 
         Text("Pages", style = MaterialTheme.typography.titleMedium)
+
+        SwitchRow(checked = resendKnobs, onCheckedChange = onResendKnobsChange) {
+            Text("Send knob values when a device connects")
+            Text(
+                "Knob positions are kept between restarts. On: every knob with a SysEx sends its value to a " +
+                    "target when it connects (e.g. after a replug), so the device matches the knobs.",
+                style = MaterialTheme.typography.bodySmall
+            )
+        }
 
         val pages = midiConfig.pages
         pages.forEachIndexed { index, page ->
@@ -1082,8 +1190,26 @@ fun SetupScreen(
             Spacer(Modifier.size(ButtonDefaults.IconSpacing))
             Text("Add New User Page")
         }
+
+        HorizontalDivider()
+        Text(
+            "MIDI-Mapper ${BuildConfig.VERSION_NAME}",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 
+    usbFiles?.let { files ->
+        PickerDialog(
+            title = "Import from USB stick",
+            names = files.map { it.name },
+            onPick = { index ->
+                usbFiles = null
+                ioScope.launch { configMessage = onImportFromUsb(files[index]) }
+            },
+            onDismiss = { usbFiles = null }
+        )
+    }
     renaming?.let { index ->
         TextInputDialog(
             title = "Page name",
@@ -1119,7 +1245,7 @@ fun SetupScreen(
         )
     }
     // a delete confirmation shouldn't stay on screen forever
-    LaunchedEffect(configMessage) { if (configMessage != null) { delay(4000); configMessage = null } }
+    LaunchedEffect(configMessage) { if (configMessage != null) { delay(6000); configMessage = null } }
 }
 
 /** A round icon button for the page rows (rename, move, delete), with the remote focus ring. */

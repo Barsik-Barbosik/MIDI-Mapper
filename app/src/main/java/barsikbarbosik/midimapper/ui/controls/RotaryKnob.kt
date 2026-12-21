@@ -7,6 +7,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
@@ -16,6 +18,10 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
+/**
+ * Drag knob: a 300° range arc (starting at 120°, lower left), the knob body, a pointer stroke near the rim and
+ * the value (minus [offset]) in the middle, where the pointer never covers it.
+ */
 @Composable
 fun RotaryKnob(
     value: Int,
@@ -30,11 +36,15 @@ fun RotaryKnob(
     val startAngle = 120f
     val sweepAngle = 300f
 
-    val angle = startAngle + (value - min) / (max - min).toFloat() * sweepAngle
+    // min == max: no range to show (and no division by zero); min > max (inverted knob) works as is
+    val fraction = if (max == min) 0f else ((value - min) / (max - min).toFloat()).coerceIn(0f, 1f)
+    val angle = startAngle + fraction * sweepAngle
+    // pointer and number in black or white, whichever reads on the knob's color
+    val inkColor = if (circleColor.luminance() > 0.5f) Color.Black else Color.White
 
     Canvas(
         modifier
-            .pointerInput(Unit) {
+            .pointerInput(min, max) {
                 detectDragGestures { change, _ ->
                     val center = Offset(size.width / 2f, size.height / 2f)
                     val dx = change.position.x - center.x
@@ -49,16 +59,10 @@ fun RotaryKnob(
 
                     if (relativeAngle > sweepAngle) {
                         // We are in the dead zone, snap to the nearest end
-                        if (relativeAngle > (360 + sweepAngle) / 2f) {
-                            relativeAngle = 0.0
-                        } else {
-                            relativeAngle = sweepAngle.toDouble()
-                        }
+                        relativeAngle = if (relativeAngle > (360 + sweepAngle) / 2f) 0.0 else sweepAngle.toDouble()
                     }
 
-                    // Map to value
                     val floatValue = min + (relativeAngle / sweepAngle) * (max - min)
-
                     onValueChange(floatValue.roundToInt().coerceIn(minOf(min, max), maxOf(min, max))) // min > max: inverted knob
                 }
             }
@@ -66,7 +70,7 @@ fun RotaryKnob(
         val radius = min(size.width, size.height) / 2f
         val center = Offset(size.width / 2f, size.height / 2f)
 
-        // Arc showing knob range
+        // Arc showing the knob's range
         drawArc(
             color = arcColor,
             startAngle = startAngle,
@@ -77,31 +81,34 @@ fun RotaryKnob(
             style = androidx.compose.ui.graphics.drawscope.Stroke(width = 12f)
         )
 
-        // Knob circle
+        // Knob body
         drawCircle(circleColor, radius * 0.85f, center)
 
-        // Indicator line
+        // Pointer: a stroke near the rim, leaving the middle free for the number
         val rad = Math.toRadians(angle.toDouble())
-        val indicatorLength = radius * 0.8f
-        val endX = center.x + cos(rad).toFloat() * indicatorLength
-        val endY = center.y + sin(rad).toFloat() * indicatorLength
-        drawLine(Color.White, center, Offset(endX, endY), strokeWidth = 15f)
+        val dir = Offset(cos(rad).toFloat(), sin(rad).toFloat())
+        drawLine(
+            inkColor,
+            center + dir * (radius * 0.52f),
+            center + dir * (radius * 0.78f),
+            strokeWidth = 12f,
+            cap = StrokeCap.Round
+        )
 
-        // Value text
+        // Value in the middle, shrunk to fit inside the pointer's inner end (e.g. 16383 or -127)
         drawContext.canvas.nativeCanvas.apply {
             val text = (value - offset).toString()
-            val textPaint = Paint().apply {
-                this.color = Color.White.toArgb()
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = inkColor.toArgb()
                 textAlign = Paint.Align.CENTER
-                textSize = radius * 0.4f
+                textSize = radius * 0.42f
             }
-
-            drawText(
-                text,
-                center.x,
-                center.y + radius * 0.5f,
-                textPaint
-            )
+            val maxWidth = radius * 0.9f
+            val width = paint.measureText(text)
+            if (width > maxWidth) paint.textSize *= maxWidth / width
+            // vertically centered: baseline half the glyph height below the middle
+            val baseline = center.y - (paint.ascent() + paint.descent()) / 2f
+            drawText(text, center.x, baseline, paint)
         }
     }
 }

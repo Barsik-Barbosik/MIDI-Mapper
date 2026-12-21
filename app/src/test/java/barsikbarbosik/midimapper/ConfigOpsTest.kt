@@ -2,6 +2,7 @@ package barsikbarbosik.midimapper
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ConfigOpsTest {
@@ -77,5 +78,63 @@ class ConfigOpsTest {
         assertEquals("a_b_c_.json", ConfigFiles.fileNameFor("a:b*c?"))
         assertEquals("Config.json", ConfigFiles.fileNameFor("   "))
         assertEquals("hidden.json", ConfigFiles.fileNameFor("..hidden"))
+    }
+
+    // ---- import / export ----
+
+    private fun ok(p: ConfigFiles.Parsed) = (p as ConfigFiles.Parsed.Ok).config
+    private fun bad(p: ConfigFiles.Parsed) = (p as ConfigFiles.Parsed.Bad).problem
+
+    @Test fun exportReadsBackTheSame() {
+        val config = state.config.copy(
+            selectedSourceDeviceName = "Casio",
+            pages = listOf(KnobPage("P", listOf(KnobSettings("k", 0, 16383, "F0 vl vh F7", cc = 7, channel = 2, scale = true))))
+        )
+        assertEquals(config, ok(ConfigFiles.parse(ConfigFiles.toJson(config))))
+    }
+
+    @Test fun unknownFieldsFromANewerVersionAreIgnored() {
+        val json = """{"configName":"New","futureField":1,"pages":[{"name":"P","extra":true,
+            "knobSettings":[{"name":"k","minValue":0,"maxValue":127,"sysex":"","newKnobField":"x"}]}]}"""
+        val c = ok(ConfigFiles.parse(json))
+        assertEquals("New", c.configName)
+        assertEquals("k", c.pages[0].knobSettings[0].name)
+    }
+
+    @Test fun badFilesAreRejectedWithAReason() {
+        assertTrue(bad(ConfigFiles.parse("")).contains("empty"))
+        bad(ConfigFiles.parse("not json"))
+        bad(ConfigFiles.parse("[1,2]"))
+        bad(ConfigFiles.parse("{}"))                                   // any object would decode: pages required
+        bad(ConfigFiles.parse("""{"configName":"x","pages":[]}"""))
+        bad(ConfigFiles.parse("""{"pages":[{"name":"P","knobSettings":[]}]}"""))
+        bad(ConfigFiles.parse("""{"pages":[{"name":"P"}]}"""))          // knobSettings missing
+        bad(ConfigFiles.parse("""{"pages":"oops"}"""))
+    }
+
+    @Test fun blankNameBecomesImported() =
+        assertEquals("Imported", ok(ConfigFiles.parse("""{"configName":"  ","pages":[{"name":"P","knobSettings":
+            [{"name":"k","minValue":0,"maxValue":127,"sysex":""}]}]}""")).configName)
+
+    @Test fun uniqueNameNeverOverwrites() {
+        assertEquals("Live", ConfigFiles.uniqueName("Live", listOf("Default")))
+        assertEquals("Default (2)", ConfigFiles.uniqueName("Default", listOf("Default")))
+        assertEquals("Default (3)", ConfigFiles.uniqueName("Default", listOf("default", "Default (2)")))
+        assertEquals("a/b (2)", ConfigFiles.uniqueName("a/b", listOf("a_b")))    // same file name
+    }
+
+    // ---- remembered knob values ----
+
+    @Test fun knobValuesRoundTrip() {
+        val v = listOf(0, 127, 16383, -5)
+        assertEquals(v, KnobValues.decode(KnobValues.encode(v), 4))
+    }
+
+    @Test fun knobValuesFitTheCurrentKnobCount() {
+        assertEquals(listOf(1, 2, 0, 0), KnobValues.decode("1,2", 4))      // a page was added
+        assertEquals(listOf(1, 2), KnobValues.decode("1,2,3", 2))          // a page was deleted
+        assertEquals(listOf(0, 0), KnobValues.decode(null, 2))             // never saved
+        assertEquals(listOf(7, 0, 9), KnobValues.decode("7,x,9", 3))       // damaged entry
+        assertEquals(emptyList<Int>(), KnobValues.decode("", 0))
     }
 }

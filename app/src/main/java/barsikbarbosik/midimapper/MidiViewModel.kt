@@ -22,10 +22,15 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import android.net.Uri
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 enum class BridgeState { IDLE, WAITING, CONNECTING, CONNECTED }
 
@@ -72,7 +77,11 @@ class MidiViewModel private constructor(private val context: Context) {
         private const val PREFS = "midimapper_prefs"
         private const val PREF_AUTO_CONNECT = "auto_connect"
         private const val PREF_REVERSE = "reverse_routing"
+        private const val PREF_RESEND_KNOBS = "resend_knobs"
+        private const val PREF_KNOB_VALUES = "knob_values:" // + config file name
+        private const val SYSEX_GAP_MS = 20L // between the knob SysEx sent to a device that just connected
         private const val PREF_CONFIG = "last_config_file"
+        private const val MAX_IMPORT_BYTES = 2 * 1024 * 1024
         private const val PREF_OPEN_AT_BOOT = "open_at_boot" // read by BootReceiver
         private const val PREF_FILTERS = "device_filters"   // JSON: stable device name -> DeviceFilter
         private const val MAX_AUTO_ATTEMPTS = 10
@@ -149,6 +158,15 @@ class MidiViewModel private constructor(private val context: Context) {
 
     private val _reverseRouting = MutableStateFlow(prefs.getBoolean(PREF_REVERSE, false))
     val reverseRouting: StateFlow<Boolean> = _reverseRouting.asStateFlow()
+
+    /** Send every SysEx knob's value to a target when it connects (off: knobs only send when they move). */
+    private val _resendKnobs = MutableStateFlow(prefs.getBoolean(PREF_RESEND_KNOBS, false))
+    val resendKnobs: StateFlow<Boolean> = _resendKnobs.asStateFlow()
+
+    fun setResendKnobs(enabled: Boolean) {
+        _resendKnobs.value = enabled
+        prefs.edit().putBoolean(PREF_RESEND_KNOBS, enabled).apply()
+    }
 
     // ---- per-device filters (global, not per config) ----
 
@@ -414,6 +432,10 @@ class MidiViewModel private constructor(private val context: Context) {
         }, midiHandler)
 
         loadMidiConfig(prefs.getString(PREF_CONFIG, null) ?: "Default.json")
+
+        // knob positions survive restarts: saved a second after the last change (a sweep writes once)
+        @OptIn(kotlinx.coroutines.FlowPreview::class)
+        scope.launch { _knobValues.drop(1).debounce(1000).collect { saveKnobValues(it) } }
         onMidiThread { scheduleAutoConnect() }
     }
 
@@ -522,11 +544,33 @@ class MidiViewModel private constructor(private val context: Context) {
                 endpoints[info.id] = ep
                 _connectionError.value = null
                 refreshStatus()
+                if (_resendKnobs.value && ep.input != null && isTarget(info)) {
+                    // after the settle time: a device that was just plugged in may not listen yet
+                    midiHandler.postDelayed({ sendKnobState(ep, s) }, SETTLE_MS)
+                }
             }, midiHandler)
         } catch (e: Exception) {
             e.printStackTrace()
             opening -= info.id
             openFailed(info, s)
+        }
+    }
+
+    /**
+     * Sends the current value of every knob that has a SysEx to [ep] (a target that just connected), spaced
+     * [SYSEX_GAP_MS] apart so a slow device (the Zoom parses each one) isn't flooded.
+     */
+    private fun sendKnobState(ep: Endpoint, s: Int) {
+        val values = _knobValues.value
+        val messages = _midiConfig.value.pages.flatMap { it.knobSettings }.mapIndexedNotNull { i, knob ->
+            if (knob.sysex.isBlank()) null
+            else SysexParser.build(knob.sysex, KnobMapping.clamp(knob, values.getOrElse(i) { 0 }))
+        }
+        messages.forEachIndexed { i, msg ->
+            midiHandler.postDelayed({
+                // the device may have left, or the session ended, meanwhile
+                if (s == session && endpoints[ep.id] === ep) send(ep, msg, 0)
+            }, i * SYSEX_GAP_MS)
         }
     }
 
@@ -589,6 +633,124 @@ class MidiViewModel private constructor(private val context: Context) {
 
     fun configFileName(configName: String) = SettingsManager.fileNameOf(context, configName)
 
+    /**
+     * Writes the config as it is now (unsaved edits and the current device picks included) to [uri], a document
+     * the user created with the system file picker (USB stick, Downloads, ...). Returns a line for the user.
+     */
+    suspend fun exportConfig(uri: Uri): String = withContext(Dispatchers.IO) {
+        val config = _midiConfig.value.copy(
+            selectedSourceDeviceName = _selectedSourceName.value,
+            selectedTargetDeviceName = _selectedTargetName.value
+        )
+        try {
+            val out = context.contentResolver.openOutputStream(uri, "wt") ?: return@withContext "Could not open the file"
+            out.use { it.write(ConfigFiles.toJson(config).toByteArray()) }
+            "Exported \"${config.configName}\""
+        } catch (e: Exception) { // IOException, SecurityException: the stick was pulled, no permission ...
+            "Export failed: ${e.message ?: e.javaClass.simpleName}"
+        }
+    }
+
+    /**
+     * Reads a config file the user picked; saves it under a name no saved config has (nothing is overwritten)
+     * and loads it. Returns a line for the user.
+     */
+    suspend fun importConfig(uri: Uri): String {
+        val parsed = withContext(Dispatchers.IO) {
+            try {
+                val text = context.contentResolver.openInputStream(uri)?.use { input ->
+                    // a config is a few KB: anything huge is not one (and must not run us out of memory)
+                    val bytes = input.readNBytesCompat(MAX_IMPORT_BYTES + 1)
+                    if (bytes.size > MAX_IMPORT_BYTES) return@withContext ConfigFiles.Parsed.Bad("The file is too big for a config")
+                    String(bytes, Charsets.UTF_8)
+                } ?: return@withContext ConfigFiles.Parsed.Bad("Could not open the file")
+                ConfigFiles.parse(text)
+            } catch (e: Exception) {
+                ConfigFiles.Parsed.Bad("Could not read the file: ${e.message ?: e.javaClass.simpleName}")
+            }
+        }
+        return importParsed(parsed)
+    }
+
+    /** Saves a parsed config under a free name and loads it; returns a line for the user. */
+    private suspend fun importParsed(parsed: ConfigFiles.Parsed): String {
+        return when (parsed) {
+            is ConfigFiles.Parsed.Bad -> "Import failed: ${parsed.problem}"
+            is ConfigFiles.Parsed.Ok -> withContext(Dispatchers.IO) {
+                val name = ConfigFiles.uniqueName(parsed.config.configName, SettingsManager.getAvailableConfigs(context))
+                val config = parsed.config.copy(configName = name)
+                SettingsManager.saveSettings(context, config)
+                withContext(Dispatchers.Main) { loadMidiConfig(ConfigFiles.fileNameFor(name)) }
+                if (name == parsed.config.configName) "Imported and loaded \"$name\""
+                else "Imported as \"$name\" (a config named \"${parsed.config.configName}\" already exists) and loaded"
+            }
+        }
+    }
+
+    // ---- USB stick (TV boxes: the system file picker can't be used with a remote) ----
+
+    /**
+     * This app's folder on each mounted removable volume (USB stick, SD card): Android/data/<package>/files.
+     * An app may write there without any permission; on a PC the files are in that folder of the stick.
+     */
+    private fun removableDirs(): List<java.io.File> =
+        context.getExternalFilesDirs(null).filterNotNull().filter { dir ->
+            try {
+                android.os.Environment.isExternalStorageRemovable(dir) &&
+                    android.os.Environment.getExternalStorageState(dir) == android.os.Environment.MEDIA_MOUNTED
+            } catch (e: IllegalArgumentException) {
+                false // not a storage volume path
+            }
+        }
+
+    /** Writes the current config (as [exportConfig]) to the first USB stick; same name = replaced (a backup). */
+    suspend fun exportToUsb(): String = withContext(Dispatchers.IO) {
+        val dir = removableDirs().firstOrNull()
+            ?: return@withContext "No USB stick found: plug one in and try again"
+        val config = _midiConfig.value.copy(
+            selectedSourceDeviceName = _selectedSourceName.value,
+            selectedTargetDeviceName = _selectedTargetName.value
+        )
+        try {
+            dir.mkdirs()
+            val file = java.io.File(dir, ConfigFiles.fileNameFor(config.configName))
+            file.writeText(ConfigFiles.toJson(config))
+            "Exported to the USB stick: Android/data/${context.packageName}/files/${file.name}"
+        } catch (e: Exception) {
+            "Export failed: ${e.message ?: e.javaClass.simpleName}"
+        }
+    }
+
+    /** Config files on the USB stick(s), by file name (for the import picker). */
+    suspend fun usbConfigFiles(): List<java.io.File> = withContext(Dispatchers.IO) {
+        removableDirs().flatMap { dir ->
+            dir.listFiles()?.filter { it.isFile && it.name.endsWith(".json", ignoreCase = true) }.orEmpty()
+        }.sortedBy { it.name.lowercase() }
+    }
+
+    suspend fun importFromUsb(file: java.io.File): String {
+        val parsed = withContext(Dispatchers.IO) {
+            try {
+                if (file.length() > MAX_IMPORT_BYTES) ConfigFiles.Parsed.Bad("The file is too big for a config")
+                else ConfigFiles.parse(file.readText())
+            } catch (e: Exception) {
+                ConfigFiles.Parsed.Bad("Could not read the file: ${e.message ?: e.javaClass.simpleName}")
+            }
+        }
+        return importParsed(parsed)
+    }
+
+    private fun java.io.InputStream.readNBytesCompat(limit: Int): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(8192)
+        while (out.size() < limit) {
+            val n = read(buf, 0, minOf(buf.size, limit - out.size()))
+            if (n < 0) break
+            out.write(buf, 0, n)
+        }
+        return out.toByteArray()
+    }
+
     /** A knob turned on screen: sends its SysEx to every target. */
     fun onKnobValueChange(knobIndex: Int, value: Int) = onMidiThread { setKnob(knobIndex, value, exclude = -1) }
 
@@ -615,7 +777,14 @@ class MidiViewModel private constructor(private val context: Context) {
         sendToTargets(sysexBytes, 0, exclude)
     }
 
+    private fun knobValuesKey() = PREF_KNOB_VALUES + ConfigFiles.fileNameFor(_midiConfig.value.configName)
+
+    private fun saveKnobValues(values: List<Int>) {
+        if (values.isNotEmpty()) prefs.edit().putString(knobValuesKey(), KnobValues.encode(values)).apply()
+    }
+
     fun loadMidiConfig(configName: String) {
+        saveKnobValues(_knobValues.value) // the config being left: keep its knobs (the debounce may not have run)
         val loadedConfig = SettingsManager.loadSettings(context, configName)
         _midiConfig.value = loadedConfig
         _savedConfig.value = loadedConfig
@@ -629,7 +798,7 @@ class MidiViewModel private constructor(private val context: Context) {
 
     private fun updateKnobValues() {
         val totalKnobs = _midiConfig.value.pages.sumOf { it.knobSettings.size }
-        _knobValues.value = List(totalKnobs) { 0 }
+        _knobValues.value = KnobValues.decode(prefs.getString(knobValuesKey(), null), totalKnobs)
     }
 
     fun getAvailableConfigs(): List<String> {
@@ -645,6 +814,7 @@ class MidiViewModel private constructor(private val context: Context) {
         SettingsManager.saveSettings(context, updatedConfig)
         _midiConfig.value = updatedConfig
         _savedConfig.value = updatedConfig
+        saveKnobValues(_knobValues.value) // under the (maybe new) config name too
         // config used by autoconnect/boot
         prefs.edit().putString(PREF_CONFIG, ConfigFiles.fileNameFor(updatedConfig.configName)).apply()
         onMidiThread {

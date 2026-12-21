@@ -1,39 +1,65 @@
 # MIDI-Mapper
 
-Android app that works as a MIDI host and bridge. It allows intercepting incoming CC messages from a source device and sending custom SysEx messages instead.
+Android app that works as a MIDI host and bridge. It listens to MIDI controllers, can turn their CC messages into custom SysEx for another device (e.g. to control a guitar multi-effects pedal from a knob controller), and passes everything else through unchanged. It runs on phones and tablets, and headless on an Android TV box: plug the devices in, and the box bridges them from boot, with no screen needed.
 
 ## Features
 
-*   **MIDI Host & Bridge:** Connect to MIDI devices and route messages between them.
-*   **CC to SysEx Conversion:** Intercept incoming MIDI CC messages and send custom SysEx messages instead.
-*   **MIDI Learn:** Easily map a hardware control (knob/slider) to the app.
-*   **Customizable SysEx:** Define your own SysEx message format, using `vv` as a placeholder for the value.
-*   **On-Screen Control:** Use a virtual knob to send messages without a hardware controller.
+### Bridge
+*   **MIDI host and hub:** by default every connected USB or Bluetooth MIDI device is bridged to every other one ("Any connected device" on both sides). Or pick a specific source and target device.
+*   **Hot-plug:** devices join and leave a running bridge when plugged in or out; a replugged device is recognised again.
+*   **Echo protection:** a device never gets its own messages back, and an identical message echoed back by a device within 50 ms is dropped, so MIDI-thru devices don't loop.
+*   **Reverse routing:** optional pass-through from the target back to the source(s).
+*   **Per-device filters:** for each device choose whether it sends into or receives from the bridge, and which message types it may send: notes, CC, program change, pitch bend / aftertouch, clock / transport, SysEx.
+*   **Panic:** one button sends sustain off, All Sound Off and All Notes Off on all 16 channels to every device. Notes held by a device that is unplugged, or when the bridge stops, are released automatically.
+*   **Low latency:** MIDI is routed on its own high-priority thread, never through the UI.
+
+### Knobs: CC to SysEx
+*   **Pages of on-screen knobs** (20 per page). Rename, reorder and delete pages.
+*   **MIDI learn:** move a control on your controller to map it; the CC and its MIDI channel are learned.
+*   **CC to SysEx:** a mapped CC moves its knob and sends the knob's SysEx instead of the CC. A knob without SysEx lets the CC pass through.
+*   **SysEx templates:** hex bytes with placeholders: `vv` = the value as one byte (0–127), `vl vh` = the value as two 7-bit bytes, low byte first (0–16383, e.g. Zoom `F0 52 00 6E 31 03 02 vl vh F7`). The settings screen explains what is wrong with an invalid template.
+*   **Range and scaling:** each knob has a Min/Max (up to 16383, Min > Max inverts it), an offset for the displayed value, and an option to scale the controller's 0–127 onto Min–Max instead of clamping it.
+*   **On-screen control:** turn a knob by touch or with the remote to send its SysEx.
+*   **Remembered positions:** knob values are kept between restarts. Optionally, every SysEx knob sends its value to a device when it connects, so the device matches the knobs.
+
+### Configs
+*   **Named configs:** save, load and delete. An "Unsaved changes" hint shows when pages or knobs differ from the saved file.
+*   **Export and import:** through Android's file picker (phones), or straight to and from a USB stick (TV boxes, where the file picker can't be used with a remote). On the stick, configs are in `Android/data/barsikbarbosik.midimapper/files`. Imports are checked and never overwrite an existing config.
+
+### Headless / TV box
+*   **Auto-connect:** a background service keeps the bridge running, reconnects devices when they are plugged in, starts at boot and comes back by itself after an app update.
+*   **Open the app after boot** (optional), e.g. to see the status on a TV.
+*   **TV remote friendly:** everything works with the D-pad and OK. On knob pages, CH+/CH−, Page Up/Down, L1/R1 or media next/previous switch pages.
+*   **Status at a glance:** a status card with activity lights on the Home screen, mirrored in the notification.
 
 ## Status
 
-This project is currently a work in progress. However, you can download a debug version of the app from the [GitHub Releases page](https://github.com/Barsik-Barbosik/MIDI-Mapper/releases).
+Work in progress. Debug builds of every commit are published on the [GitHub Releases page](https://github.com/Barsik-Barbosik/MIDI-Mapper/releases). The version (`1.0.<n>`, n = number of commits) is shown at the bottom of the Setup screen.
 
-Supported Android version: 6.0 (Marshmallow) and above.
+Requires Android 6.0 (Marshmallow) or later and a device with USB host (OTG) support. Emulators have no MIDI hardware.
 
 ## How to Use
 
-1.  Download the latest debug APK from the [GitHub Releases page](https://github.com/Barsik-Barbosik/MIDI-Mapper/releases).
-2.  Install the APK on your Android device.
-3.  Connect your source and target MIDI devices to your Android device (e.g., using a USB OTG adapter).
-4.  Open the MIDI-Mapper app.
-5.  Select the source and target devices from the dropdown menus.
-6.  Click "Connect".
-7.  Click "Learn CC" and move a knob/slider on your source device to map it.
-8.  (Optional) Customize the SysEx message. `vv` will be replaced with the knob's value (0-127).
-9.  Move the mapped control on your source device or use the on-screen knob to send SysEx messages to your target device.
+1.  Download the latest debug APK from the [GitHub Releases page](https://github.com/Barsik-Barbosik/MIDI-Mapper/releases) and install it.
+2.  Connect your MIDI devices (USB OTG adapter or hub, or Bluetooth MIDI).
+3.  Open MIDI-Mapper. Leave Source and Target on "Any connected device" to bridge everything, or pick devices, then press **Connect**.
+4.  To map a controller knob: open **Setup**, open a page, press **Configure**, then hold a knob (long-press, or hold OK on the remote) and move the control on your controller.
+5.  Short-press the knob to open its settings: enter the SysEx template (e.g. `F0 ... vv F7`), Min/Max, channel and color, and save.
+6.  Moving the mapped control now sends the SysEx to the target. Press **Save config** in Setup to keep the mapping.
+
+### Running headless on a TV box
+
+1.  Install the APK and open the app once (Android only starts an app at boot after it has been opened at least once).
+2.  Choose the devices (or keep "Any connected device") and switch **Auto-connect** on.
+3.  Optionally switch on **Open the app after boot**. On Android 10 and later this needs the "Display over other apps" permission; if the box has no settings screen for it, grant it with adb: `adb shell appops set barsikbarbosik.midimapper SYSTEM_ALERT_WINDOW allow`.
+
+The box then bridges the devices from power-on, without a screen.
 
 ## Building from Source
 
 1.  Clone the repository: `git clone https://github.com/Barsik-Barbosik/MIDI-Mapper.git`
-2.  Open the project in Android Studio.
-3.  Let Gradle sync the project.
-4.  Build the project using `Build > Make Project` or run it on an emulator or a connected device.
+2.  Open the project in Android Studio and let Gradle sync, or build from the command line with JDK 17: `./gradlew assembleDebug` (APK in `app/build/outputs/apk/debug/`).
+3.  Unit tests: `./gradlew testDebugUnitTest`. CI runs them before every build.
 
 ## License
 
