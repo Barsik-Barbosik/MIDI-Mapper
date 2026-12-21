@@ -50,6 +50,10 @@ import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.NoteAdd
 import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
@@ -64,6 +68,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -136,6 +141,8 @@ data class KnobSettings(
     var sysex: String,
     var offset: Int = 0,
     var cc: Int? = null,
+    /** MIDI channel 1..16 the CC must come on, or null for any channel. */
+    var channel: Int? = null,
     var color: Long = 0xFF808080, // Gray
     /** true: an incoming CC's 0..127 is scaled onto minValue..maxValue; false: it is clamped to that range. */
     var scale: Boolean = false
@@ -228,13 +235,19 @@ fun AppNavigation(
             )
         }
         composable("setup") {
+            val savedConfig by midiViewModel.savedConfig.collectAsState()
             SetupScreen(
                 midiConfig = midiConfig,
+                unsaved = savedConfig?.let { it.configName != midiConfig.configName || it.pages != midiConfig.pages } ?: true,
                 onConfigNameChange = { midiViewModel.updateConfigName(it) },
                 onSaveConfig = { midiViewModel.saveMidiConfig() },
-                onLoadConfig = { midiViewModel.loadMidiConfig(it) },
+                onLoadConfig = { midiViewModel.loadMidiConfig(midiViewModel.configFileName(it)) },
+                onDeleteConfig = { midiViewModel.deleteConfig(it) },
                 getAvailableConfigs = { midiViewModel.getAvailableConfigs() },
                 onAddPage = { midiViewModel.addPage() },
+                onMovePage = { from, to -> midiViewModel.movePage(from, to) },
+                onRenamePage = { index, name -> midiViewModel.renamePage(index, name) },
+                onDeletePage = { midiViewModel.deletePage(it) },
                 navController = navController
             )
         }
@@ -405,15 +418,32 @@ fun DialogTextField(
         }
     }
     if (open) {
-        var draft by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
+        TextInputDialog(
+            title = label,
+            initial = value,
+            numeric = numeric,
+            onDone = { onValueChange(it); open = false },
+            onDismiss = { open = false }
+        )
+    }
+}
+
+/** A dialog with one text field that raises the soft keyboard (also with a TV remote); OK gives the text. */
+@Composable
+fun TextInputDialog(
+    title: String,
+    initial: String,
+    onDone: (String) -> Unit,
+    onDismiss: () -> Unit,
+    numeric: Boolean = false
+) {
+    run {
+        var draft by remember { mutableStateOf(TextFieldValue(initial, TextRange(initial.length))) }
         val fieldFocus = remember { FocusRequester() }
-        val apply = {
-            onValueChange(draft.text)
-            open = false
-        }
+        val apply = { onDone(draft.text) }
         AlertDialog(
-            onDismissRequest = { open = false },
-            title = { Text(label) },
+            onDismissRequest = onDismiss,
+            title = { Text(title) },
             text = {
                 // Read inside the dialog: it is its own window with its own view, focus and keyboard.
                 val keyboard = LocalSoftwareKeyboardController.current
@@ -456,9 +486,36 @@ fun DialogTextField(
                 }
             },
             confirmButton = { TextButton(onClick = apply, modifier = Modifier.focusOutline()) { Text("OK") } },
-            dismissButton = { TextButton(onClick = { open = false }, modifier = Modifier.focusOutline()) { Text("Cancel") } }
+            dismissButton = { TextButton(onClick = onDismiss, modifier = Modifier.focusOutline()) { Text("Cancel") } }
         )
     }
+}
+
+/** Yes/no dialog for something that can't be undone; Cancel has the focus, so a stray OK changes nothing. */
+@Composable
+fun ConfirmDialog(
+    title: String,
+    text: String,
+    confirmText: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val cancelFocus = remember { FocusRequester() }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = { Text(text) },
+        confirmButton = {
+            TextButton(onClick = onConfirm, modifier = Modifier.focusOutline()) {
+                Text(confirmText, color = MaterialTheme.colorScheme.error)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, modifier = Modifier.focusOutline().focusRequester(cancelFocus)) { Text("Cancel") }
+            // requested from inside the dialog's window: from the screen behind it the request finds nothing
+            LaunchedEffect(Unit) { cancelFocus.requestFocus() }
+        }
+    )
 }
 
 /**
@@ -913,13 +970,32 @@ fun DevicesScreen(
 @Composable
 fun SetupScreen(
     midiConfig: MidiConfig,
+    unsaved: Boolean,
     onConfigNameChange: (String) -> Unit,
     onSaveConfig: () -> Unit,
     onLoadConfig: (String) -> Unit,
+    onDeleteConfig: (String) -> Boolean,
     getAvailableConfigs: () -> List<String>,
     onAddPage: () -> Unit,
+    onMovePage: (from: Int, to: Int) -> Unit,
+    onRenamePage: (Int, String) -> Unit,
+    onDeletePage: (Int) -> Unit,
     navController: NavController
 ) {
+    var renaming by remember { mutableStateOf<Int?>(null) }
+    var deletingPage by remember { mutableStateOf<Int?>(null) }
+    var deletingConfig by remember { mutableStateOf<String?>(null) }
+    var configMessage by remember { mutableStateOf<String?>(null) }
+    // a deleted row took the remote focus with it: hand it to "Add page" instead of the top bar
+    val addPageFocus = remember { FocusRequester() }
+    var refocusAfterDelete by remember { mutableStateOf(false) }
+    LaunchedEffect(midiConfig.pages.size) {
+        if (refocusAfterDelete) {
+            refocusAfterDelete = false
+            addPageFocus.requestFocus()
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -949,33 +1025,112 @@ fun SetupScreen(
                 title = "Load config",
                 buttonText = "Load config",
                 items = { getAvailableConfigs() },
-                onPick = { _, configName -> onLoadConfig("$configName.json") },
+                onPick = { _, configName -> onLoadConfig(configName) },
                 modifier = Modifier.weight(1f),
                 icon = Icons.Filled.FolderOpen
             )
+            PickerButton(
+                title = "Delete a saved config",
+                buttonText = "Delete config",
+                items = { getAvailableConfigs().filter { it != midiConfig.configName } },
+                onPick = { _, configName -> deletingConfig = configName },
+                modifier = Modifier.weight(1f),
+                icon = Icons.Filled.Delete
+            )
         }
+        Text(
+            configMessage ?: if (unsaved) {
+                "Unsaved changes: Save config keeps them after a restart. Saving under a new name keeps the old file too."
+            } else {
+                "Saved. The loaded config can't be deleted: load another one first."
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = if (unsaved && configMessage == null) MaterialTheme.colorScheme.error
+            else MaterialTheme.colorScheme.onSurfaceVariant
+        )
 
         HorizontalDivider()
 
         Text("Pages", style = MaterialTheme.typography.titleMedium)
 
-        LazyRow(
-            modifier = Modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(8.dp), // the list clips: leave room for the focus ring
-            horizontalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            itemsIndexed(midiConfig.pages) { index, page ->
-                Button(onClick = { navController.navigate("page/$index") }, modifier = Modifier.focusOutline()) {
-                    Text(page.name)
+        val pages = midiConfig.pages
+        pages.forEachIndexed { index, page ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = { navController.navigate("page/$index") },
+                    modifier = Modifier.weight(1f).focusOutline()
+                ) {
+                    Text("${index + 1}. ${page.name}", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
+                PageActionButton(Icons.Filled.Edit, "Rename") { renaming = index }
+                PageActionButton(Icons.Filled.ArrowUpward, "Move up", enabled = index > 0) {
+                    onMovePage(index, index - 1)
+                }
+                PageActionButton(Icons.Filled.ArrowDownward, "Move down", enabled = index < pages.lastIndex) {
+                    onMovePage(index, index + 1)
+                }
+                PageActionButton(Icons.Filled.Delete, "Delete", enabled = pages.size > 1) { deletingPage = index }
             }
         }
 
-        Button(onClick = onAddPage, modifier = Modifier.focusOutline()) {
+        Button(onClick = onAddPage, modifier = Modifier.focusRequester(addPageFocus).focusOutline()) {
             Icon(Icons.Filled.NoteAdd, contentDescription = null)
             Spacer(Modifier.size(ButtonDefaults.IconSpacing))
             Text("Add New User Page")
         }
+    }
+
+    renaming?.let { index ->
+        TextInputDialog(
+            title = "Page name",
+            initial = midiConfig.pages.getOrNull(index)?.name ?: "",
+            onDone = { name ->
+                if (name.isNotBlank()) onRenamePage(index, name)
+                renaming = null
+            },
+            onDismiss = { renaming = null }
+        )
+    }
+    deletingPage?.let { index ->
+        val page = midiConfig.pages.getOrNull(index)
+        ConfirmDialog(
+            title = "Delete page?",
+            text = "\"${page?.name}\" and the settings of its ${page?.knobSettings?.size ?: 0} knobs will be removed " +
+                "from this config (on disk after Save config).",
+            confirmText = "Delete",
+            onConfirm = { refocusAfterDelete = true; onDeletePage(index); deletingPage = null },
+            onDismiss = { deletingPage = null }
+        )
+    }
+    deletingConfig?.let { name ->
+        ConfirmDialog(
+            title = "Delete config?",
+            text = "The saved config \"$name\" will be deleted. This can't be undone.",
+            confirmText = "Delete",
+            onConfirm = {
+                configMessage = if (onDeleteConfig(name)) "Deleted \"$name\"." else "Could not delete \"$name\"."
+                deletingConfig = null
+            },
+            onDismiss = { deletingConfig = null }
+        )
+    }
+    // a delete confirmation shouldn't stay on screen forever
+    LaunchedEffect(configMessage) { if (configMessage != null) { delay(4000); configMessage = null } }
+}
+
+/** A round icon button for the page rows (rename, move, delete), with the remote focus ring. */
+@Composable
+private fun PageActionButton(icon: ImageVector, description: String, enabled: Boolean = true, onClick: () -> Unit) {
+    OutlinedIconButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier.focusOutline(CircleShape)
+    ) {
+        Icon(icon, contentDescription = description)
     }
 }
 
@@ -1061,7 +1216,9 @@ fun KnobsScreen(
                                     return@onKeyEvent true
                                 }
                                 if (e.type != KeyEventType.KeyDown) return@onKeyEvent false
-                                val step = if (e.nativeKeyEvent.repeatCount > 8) 5 else 1
+                                // ~128 steps over the knob's range (a 0..16383 knob would otherwise take forever)
+                                val unit = maxOf(1, kotlin.math.abs(setting.maxValue - setting.minValue) / 127)
+                                val step = unit * if (e.nativeKeyEvent.repeatCount > 8) 5 else 1
                                 fun turn(delta: Int) = onKnobValueChange(
                                     index,
                                     (currentValue + delta * step).coerceIn(minOf(setting.minValue, setting.maxValue), maxOf(setting.minValue, setting.maxValue))
@@ -1124,8 +1281,8 @@ fun KnobsScreen(
                                 learning && !bridgeActive -> "Connect first\u2026"
                                 learning -> "Move a control\u2026"
                                 setting.cc == null -> "no CC"
-                                setting.sysex.isNotBlank() -> "CC ${setting.cc} \u2192 SysEx"
-                                else -> "CC ${setting.cc} \u2192 thru"
+                                setting.sysex.isNotBlank() -> "CC ${setting.cc}${setting.channel?.let { " \u00B7 ch $it" } ?: ""} \u2192 SysEx"
+                                else -> "CC ${setting.cc}${setting.channel?.let { " \u00B7 ch $it" } ?: ""} \u2192 thru"
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = when {
@@ -1179,7 +1336,7 @@ fun KnobSettingsScreen(
     knobSetting: KnobSettings,
     onSave: (KnobSettings) -> Unit,
     onStartLearning: (Int) -> Unit,
-    learnedCc: Int?
+    learnedCc: Pair<Int, Int>?
 ) {
     var knobName by remember { mutableStateOf(knobSetting.name) }
     var minValue by remember { mutableStateOf(knobSetting.minValue.toString()) }
@@ -1189,10 +1346,12 @@ fun KnobSettingsScreen(
     var cc by remember { mutableStateOf(knobSetting.cc?.toString() ?: "") }
     var selectedColor by remember { mutableStateOf(Color(knobSetting.color)) }
     var scale by remember { mutableStateOf(knobSetting.scale) }
+    var channel by remember { mutableStateOf(knobSetting.channel?.toString() ?: "") }
 
     LaunchedEffect(learnedCc) {
         if (learnedCc != null) {
-            cc = learnedCc.toString()
+            cc = learnedCc.first.toString()
+            channel = learnedCc.second.toString()
         }
     }
 
@@ -1221,14 +1380,14 @@ fun KnobSettingsScreen(
                 label = "Min Value",
                 value = minValue,
                 onValueChange = { minValue = it },
-                range = 0..127,
+                range = 0..SysexParser.MAX_VALUE,
                 modifier = Modifier.weight(1f)
             )
             NumberStepper(
                 label = "Max Value",
                 value = maxValue,
                 onValueChange = { maxValue = it },
-                range = 0..127,
+                range = 0..SysexParser.MAX_VALUE,
                 modifier = Modifier.weight(1f)
             )
             NumberStepper(
@@ -1287,14 +1446,22 @@ fun KnobSettingsScreen(
                 modifier = Modifier.weight(1f),
                 allowEmpty = true // below 0 = no CC
             )
-            Button(
-                onClick = { onStartLearning(knobIndex) },
-                modifier = Modifier.weight(2f).focusOutline()
-            ) {
-                Icon(Icons.Filled.Sensors, "Map Incoming Event")
-                Spacer(Modifier.size(ButtonDefaults.IconSpacing))
-                Text("Map Incoming Event")
-            }
+            NumberStepper(
+                label = "Channel (\u2014 = any)",
+                value = channel,
+                onValueChange = { channel = it },
+                range = 1..16,
+                modifier = Modifier.weight(1f),
+                allowEmpty = true // below 1 = any channel
+            )
+        }
+        Button(
+            onClick = { onStartLearning(knobIndex) },
+            modifier = Modifier.fillMaxWidth().focusOutline()
+        ) {
+            Icon(Icons.Filled.Sensors, "Map Incoming Event")
+            Spacer(Modifier.size(ButtonDefaults.IconSpacing))
+            Text("Map Incoming Event (learns CC and channel)")
         }
         SwitchRow(checked = scale, onCheckedChange = { scale = it }) {
             Text("Scale controller 0\u2013127 to Min\u2013Max")
@@ -1315,6 +1482,13 @@ fun KnobSettingsScreen(
             onValueChange = { sysex = it },
             modifier = Modifier.fillMaxWidth()
         )
+        val sysexProblem = SysexParser.check(sysex, maxOf(minValue.toIntOrNull() ?: 0, maxValue.toIntOrNull() ?: 127))
+        Text(
+            sysexProblem ?: "Hex bytes, e.g. F0 52 00 6E 31 03 02 vl vh F7. vv = value as one byte (0\u2013127), " +
+                "vl vh = value as two 7-bit bytes, low first (0\u2013${SysexParser.MAX_VALUE}). Empty: the CC passes through.",
+            style = MaterialTheme.typography.bodySmall,
+            color = if (sysexProblem != null) MaterialTheme.colorScheme.error else Color.Unspecified
+        )
 
         Spacer(modifier = Modifier.height(16.dp))
 
@@ -1331,6 +1505,7 @@ fun KnobSettingsScreen(
                         sysex = sysex,
                         offset = offset.toIntOrNull() ?: 0,
                         cc = cc.toIntOrNull(),
+                        channel = channel.toIntOrNull()?.takeIf { it in 1..16 },
                         color = selectedColor.toArgb().toLong(),
                         scale = scale
                     )

@@ -54,4 +54,7 @@ dependencies {
     debugImplementation(libs.androidx.compose.ui.tooling)
     implementation("androidx.compose.runtime:runtime-livedata")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.6.3")
+
+    // JVM unit tests (app/src/test): the routing/framing/SysEx logic is plain Kotlin, no Android needed
+    testImplementation(libs.junit)
 }

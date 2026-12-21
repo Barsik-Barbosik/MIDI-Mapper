@@ -118,14 +118,19 @@ class MidiViewModel private constructor(private val context: Context) {
     val selectedTargetName: StateFlow<String?> = _selectedTargetName.asStateFlow()
 
     private val _midiConfig = MutableStateFlow(MidiConfig())
+
+    /** The config as last loaded or saved: the Setup screen compares it to [midiConfig] for "unsaved changes". */
+    private val _savedConfig = MutableStateFlow<MidiConfig?>(null)
+    val savedConfig: StateFlow<MidiConfig?> = _savedConfig.asStateFlow()
     val midiConfig: StateFlow<MidiConfig> = _midiConfig.asStateFlow()
 
     private val _learningKnobIndex = MutableStateFlow<Pair<Int, Int>?>(null)
     /** (pageIndex, knobIndex) waiting for a CC from a controller, or null. */
     val learningKnob: StateFlow<Pair<Int, Int>?> = _learningKnobIndex.asStateFlow()
 
-    private val _learnedCc = MutableStateFlow<Int?>(null)
-    val learnedCc: StateFlow<Int?> = _learnedCc.asStateFlow()
+    /** Last MIDI-learned (cc, channel 1..16), for the knob settings screen. */
+    private val _learnedCc = MutableStateFlow<Pair<Int, Int>?>(null)
+    val learnedCc: StateFlow<Pair<Int, Int>?> = _learnedCc.asStateFlow()
 
     private val _knobValues = MutableStateFlow(emptyList<Int>())
     val knobValues: StateFlow<List<Int>> = _knobValues.asStateFlow()
@@ -179,7 +184,7 @@ class MidiViewModel private constructor(private val context: Context) {
         var output: MidiOutputPort? = null // the device's MIDI out: we listen to it
         var input: MidiInputPort? = null   // the device's MIDI in: we send to it
         val readyAt = SystemClock.uptimeMillis() + SETTLE_MS
-        val recentlySent = ArrayDeque<Pair<Long, ByteArray>>() // echo guard
+        val echoGuard = EchoGuard(ECHO_WINDOW_MS, ECHO_HISTORY)
         var filter = DeviceFilter() // cached from deviceFilters (MIDI thread reads it per message)
 
         fun close() {
@@ -191,19 +196,15 @@ class MidiViewModel private constructor(private val context: Context) {
 
     private val endpoints = LinkedHashMap<Int, Endpoint>() // by MidiDeviceInfo id
 
-    /**
-     * Notes (and sustain pedals) that are down on a receiver because a sender pressed them: sender id →
-     * packed (receiver id, channel, note; note 128 = sustain). If the sender goes away mid-note, the receiver
-     * would hold the note forever; [releaseHeld] sends the matching note-offs.
-     */
-    private val held = HashMap<Int, HashSet<Long>>()
+    /** Notes / sustain held on receivers per sender, released when the sender leaves (see [HeldNotes]). */
+    private val held = HeldNotes()
     private val opening = HashSet<Int>()
     private var sessionActive = false
     private var session = 0 // bumped on start/stop: late open callbacks of an old session are discarded
-    private var sessionSource: String? = null // the picks the running session was started with (null = any)
-    private var sessionTarget: String? = null
-
-    private val isHub get() = sessionSource == null && sessionTarget == null
+    private var roles = Roles(null, null) // the picks the running session was started with (null = any)
+    private val sessionSource get() = roles.sourcePick
+    private val sessionTarget get() = roles.targetPick
+    private val isHub get() = roles.isHub
 
     private fun deviceName(info: MidiDeviceInfo): String =
         info.properties.getString(MidiDeviceInfo.PROPERTY_NAME) ?: "MIDI device ${info.id}"
@@ -212,15 +213,8 @@ class MidiViewModel private constructor(private val context: Context) {
     private fun isHardware(info: MidiDeviceInfo) =
         info.type == MidiDeviceInfo.TYPE_USB || info.type == MidiDeviceInfo.TYPE_BLUETOOTH
 
-    private fun matches(info: MidiDeviceInfo, pick: String?) =
-        if (pick == null) isHardware(info) else stableName(info) == stableName(pick)
-
-    // With one side "any", the device picked for the other side is left out of it: it would feed itself.
-    private fun isSource(info: MidiDeviceInfo) = matches(info, sessionSource) &&
-        !(sessionSource == null && sessionTarget != null && matches(info, sessionTarget))
-
-    private fun isTarget(info: MidiDeviceInfo) = matches(info, sessionTarget) &&
-        !(sessionTarget == null && sessionSource != null && matches(info, sessionSource))
+    private fun isSource(info: MidiDeviceInfo) = roles.isSource(deviceName(info), isHardware(info))
+    private fun isTarget(info: MidiDeviceInfo) = roles.isTarget(deviceName(info), isHardware(info))
 
     private fun receiverFor(id: Int) = object : MidiReceiver() {
         override fun onSend(msg: ByteArray, offset: Int, count: Int, timestamp: Long) {
@@ -231,7 +225,8 @@ class MidiViewModel private constructor(private val context: Context) {
 
     private fun onMidi(fromId: Int, bytes: ByteArray, timestamp: Long) {
         val from = endpoints[fromId] ?: return
-        if (bytes.isEmpty() || SystemClock.uptimeMillis() < from.readyAt || isEcho(from, bytes)) return
+        val now = SystemClock.uptimeMillis()
+        if (bytes.isEmpty() || now < from.readyAt || from.echoGuard.isEcho(bytes, now)) return
         if (!from.filter.passes(bytes)) return // per-device filter: this device may not send this kind of message
         when {
             isSource(from.info) -> fromSource(from, bytes, timestamp)
@@ -251,9 +246,10 @@ class MidiViewModel private constructor(private val context: Context) {
             val (pageIndex, knobIndex) = learning
             if (msg.size >= 2 && msg[0].toInt() and 0xF0 == 0xB0) { // Control Change
                 val cc = msg[1].toInt()
-                _learnedCc.value = cc
+                val channel = (msg[0].toInt() and 0x0F) + 1 // learn the controller's channel too
+                _learnedCc.value = cc to channel
                 val current = _midiConfig.value.pages[pageIndex].knobSettings[knobIndex]
-                updateKnobSetting(pageIndex, knobIndex, current.copy(cc = cc))
+                updateKnobSetting(pageIndex, knobIndex, current.copy(cc = cc, channel = channel))
                 _learningKnobIndex.value = null
             }
             return
@@ -262,15 +258,13 @@ class MidiViewModel private constructor(private val context: Context) {
         if (msg.size >= 3 && msg[0].toInt() and 0xF0 == 0xB0) { // Control Change: mapped to a knob?
             val cc = msg[1].toInt()
             val value = msg[2].toInt()
+            val channel = (msg[0].toInt() and 0x0F) + 1
             var globalKnobIndex = 0
             for (page in _midiConfig.value.pages) {
                 for (knob in page.knobSettings) {
-                    if (knob.cc == cc) {
-                        // scale: the controller's whole 0..127 travel covers min..max (else values are clamped)
-                        val knobValue = if (knob.scale && knob.maxValue != knob.minValue) {
-                            knob.minValue + Math.round(value * (knob.maxValue - knob.minValue) / 127f)
-                        } else value
-                        setKnob(globalKnobIndex, knobValue, exclude) // updates the knob, sends its SysEx if any
+                    if (KnobMapping.matches(knob, cc, channel)) {
+                        // updates the knob (scaled onto min..max if the knob says so), sends its SysEx if any
+                        setKnob(globalKnobIndex, KnobMapping.knobValue(knob, value), exclude)
                         if (knob.sysex.isNotBlank()) return       // replaced by the SysEx: don't forward the CC
                         sendToTargets(msg, timestamp, exclude, from.id)
                         return
@@ -299,9 +293,8 @@ class MidiViewModel private constructor(private val context: Context) {
     private fun send(ep: Endpoint, msg: ByteArray, timestamp: Long, fromId: Int = -1, force: Boolean = false) {
         val input = ep.input ?: return
         if (!force && !ep.filter.receive) return
-        ep.recentlySent.addLast(SystemClock.uptimeMillis() to msg)
-        if (ep.recentlySent.size > ECHO_HISTORY) ep.recentlySent.removeFirst()
-        if (fromId >= 0) trackHeld(fromId, ep.id, msg)
+        ep.echoGuard.recordSent(msg, SystemClock.uptimeMillis())
+        if (fromId >= 0) held.track(fromId, ep.id, msg)
         try {
             if (timestamp > 0) input.send(msg, 0, msg.size, timestamp) else input.send(msg, 0, msg.size)
         } catch (e: java.io.IOException) {
@@ -309,45 +302,17 @@ class MidiViewModel private constructor(private val context: Context) {
         }
     }
 
-    private fun heldKey(receiverId: Int, channel: Int, note: Int) =
-        (receiverId.toLong() shl 16) or (channel.toLong() shl 8) or note.toLong()
-
-    /** Remembers note-ons and sustain-downs passed from [fromId] to [toId]; forgets them on the matching release. */
-    private fun trackHeld(fromId: Int, toId: Int, msg: ByteArray) {
-        if (msg.size < 3) return
-        val status = msg[0].toInt() and 0xFF
-        val channel = status and 0x0F
-        val data1 = msg[1].toInt()
-        val data2 = msg[2].toInt()
-        when (status and 0xF0) {
-            0x90 -> if (data2 > 0) {
-                held.getOrPut(fromId) { HashSet() } += heldKey(toId, channel, data1)
-            } else held[fromId]?.remove(heldKey(toId, channel, data1))
-            0x80 -> held[fromId]?.remove(heldKey(toId, channel, data1))
-            0xB0 -> if (data1 == 64) { // sustain pedal
-                if (data2 >= 64) held.getOrPut(fromId) { HashSet() } += heldKey(toId, channel, 128)
-                else held[fromId]?.remove(heldKey(toId, channel, 128))
-            }
-        }
-    }
-
     /** Releases on every receiver what [fromId] left pressed (it was unplugged, or the session ends). */
     private fun releaseHeld(fromId: Int) {
-        val keys = held.remove(fromId) ?: return
-        for (key in keys) {
-            val ep = endpoints[(key shr 16).toInt()] ?: continue
-            val channel = ((key shr 8) and 0xFF).toInt()
-            val note = (key and 0xFF).toInt()
-            val off = if (note == 128) byteArrayOf((0xB0 or channel).toByte(), 64, 0)
-            else byteArrayOf((0x80 or channel).toByte(), note.toByte(), 0)
-            send(ep, off, 0, force = true)
+        for ((receiverId, off) in held.release(fromId)) {
+            endpoints[receiverId]?.let { send(it, off, 0, force = true) }
         }
     }
 
     /** A device is gone: release what it held on others, and forget what others held on it. */
     private fun forgetEndpoint(id: Int) {
         releaseHeld(id)
-        held.values.forEach { set -> set.removeAll { (it shr 16).toInt() == id } }
+        held.forgetReceiver(id)
     }
 
     /**
@@ -359,31 +324,12 @@ class MidiViewModel private constructor(private val context: Context) {
 
     fun panic() = onMidiThread {
         held.clear()
-        val burst = ByteArray(16 * 9)
-        for (ch in 0 until 16) {
-            val st = (0xB0 or ch).toByte()
-            val i = ch * 9
-            burst[i] = st; burst[i + 1] = 64; burst[i + 2] = 0       // sustain off
-            burst[i + 3] = st; burst[i + 4] = 120; burst[i + 5] = 0  // All Sound Off
-            burst[i + 6] = st; burst[i + 7] = 123; burst[i + 8] = 0  // All Notes Off
-        }
+        val burst = panicBurst()
         for (ep in endpoints.values) send(ep, burst, 0, force = true)
         _panicSent.value = SystemClock.uptimeMillis() to endpoints.count { it.value.input != null }
         logLines.addLast("All notes off sent to ${endpoints.size} device(s)")
         while (logLines.size > LOG_LINES) logLines.removeFirst()
         scheduleUiFlush()
-    }
-
-    /** Devices with MIDI thru echo what they receive; in a hub that would loop forever. Drop such copies. */
-    private fun isEcho(from: Endpoint, msg: ByteArray): Boolean {
-        val now = SystemClock.uptimeMillis()
-        while (from.recentlySent.isNotEmpty() && now - from.recentlySent.first().first > ECHO_WINDOW_MS) {
-            from.recentlySent.removeFirst()
-        }
-        val hit = from.recentlySent.indexOfFirst { it.second.contentEquals(msg) }
-        if (hit < 0) return false
-        from.recentlySent.removeAt(hit)
-        return true
     }
 
     // Per-message UI state, kept here on the MIDI thread and published in batches by [flushUi].
@@ -494,8 +440,6 @@ class MidiViewModel private constructor(private val context: Context) {
     /** USB device names carry a per-plug counter ("... Series#645 MIDI 1.0"): drop it so a replugged device matches. */
     private fun stableName(info: MidiDeviceInfo): String = stableName(deviceName(info))
 
-    private fun stableName(name: String?): String =
-        (name ?: "").replace(Regex("#\\d+"), "")
 
     fun selectSource(name: String?) { _selectedSourceName.value = name }
 
@@ -520,8 +464,7 @@ class MidiViewModel private constructor(private val context: Context) {
 
     private fun startSession() {
         stopSession()
-        sessionSource = _selectedSourceName.value
-        sessionTarget = _selectedTargetName.value
+        roles = Roles(_selectedSourceName.value, _selectedTargetName.value)
         sessionActive = true
         _connectionError.value = null
         // log and counters describe this session only
@@ -537,7 +480,7 @@ class MidiViewModel private constructor(private val context: Context) {
         session++
         sessionActive = false
         syncJob?.cancel()
-        held.keys.toList().forEach { releaseHeld(it) } // nothing keeps sounding after Disconnect
+        held.senders.forEach { releaseHeld(it) } // nothing keeps sounding after Disconnect
         endpoints.values.forEach { it.close() }
         endpoints.clear()
         opening.clear()
@@ -626,12 +569,25 @@ class MidiViewModel private constructor(private val context: Context) {
         }
     }
 
-    fun addPage() {
-        val currentConfig = _midiConfig.value
-        val newPage = defaultKnobPage(currentConfig.pages.size + 1)
-        _midiConfig.value = currentConfig.copy(pages = currentConfig.pages + newPage)
-        updateKnobValues()
+    // Page edits move the flat knob values along with their pages (see PageOps). They run on the MIDI thread,
+    // which also reads the config and values per message, so a page never changes under a mapping lookup.
+    private fun editPages(change: (PagedState) -> PagedState?) = onMidiThread {
+        val next = change(PagedState(_midiConfig.value, _knobValues.value)) ?: return@onMidiThread
+        _learningKnobIndex.value = null // its (page, knob) pair would point elsewhere now
+        _midiConfig.value = next.config
+        _knobValues.value = next.values
     }
+
+    fun addPage() = editPages { PageOps.add(it, defaultKnobPage(it.config.pages.size + 1)) }
+    fun movePage(from: Int, to: Int) = editPages { PageOps.move(it, from, to) }
+    fun deletePage(index: Int) = editPages { PageOps.delete(it, index) }
+    fun renamePage(index: Int, name: String) = editPages { s -> PageOps.rename(s.config, index, name)?.let { s.copy(config = it) } }
+
+    /** Deletes a saved config file; the loaded config can't be deleted (it would come back on the next save). */
+    fun deleteConfig(configName: String): Boolean =
+        configName != _midiConfig.value.configName && SettingsManager.deleteConfig(context, configName)
+
+    fun configFileName(configName: String) = SettingsManager.fileNameOf(context, configName)
 
     /** A knob turned on screen: sends its SysEx to every target. */
     fun onKnobValueChange(knobIndex: Int, value: Int) = onMidiThread { setKnob(knobIndex, value, exclude = -1) }
@@ -654,8 +610,7 @@ class MidiViewModel private constructor(private val context: Context) {
         }
 
         if (knobSetting == null) return
-        val sysexBytes = SysexParser.build(knobSetting.sysex, // min > max is allowed (an inverted knob): coerceIn would throw on the MIDI thread
-            value.coerceIn(minOf(knobSetting.minValue, knobSetting.maxValue), maxOf(knobSetting.minValue, knobSetting.maxValue)))
+        val sysexBytes = SysexParser.build(knobSetting.sysex, KnobMapping.clamp(knobSetting, value))
             ?: return
         sendToTargets(sysexBytes, 0, exclude)
     }
@@ -663,6 +618,7 @@ class MidiViewModel private constructor(private val context: Context) {
     fun loadMidiConfig(configName: String) {
         val loadedConfig = SettingsManager.loadSettings(context, configName)
         _midiConfig.value = loadedConfig
+        _savedConfig.value = loadedConfig
         prefs.edit().putString(PREF_CONFIG, configName).apply()
         // picks are names: a saved device that isn't plugged in stays picked (null = any connected device)
         _selectedSourceName.value = loadedConfig.selectedSourceDeviceName
@@ -688,7 +644,9 @@ class MidiViewModel private constructor(private val context: Context) {
         )
         SettingsManager.saveSettings(context, updatedConfig)
         _midiConfig.value = updatedConfig
-        prefs.edit().putString(PREF_CONFIG, "${updatedConfig.configName}.json").apply() // config used by autoconnect/boot
+        _savedConfig.value = updatedConfig
+        // config used by autoconnect/boot
+        prefs.edit().putString(PREF_CONFIG, ConfigFiles.fileNameFor(updatedConfig.configName)).apply()
         onMidiThread {
             autoAttempts = 0
             refreshStatus()
