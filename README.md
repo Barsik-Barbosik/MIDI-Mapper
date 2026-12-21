@@ -20,7 +20,7 @@ Android app that works as a MIDI host and bridge. It listens to MIDI controllers
 *   **SysEx templates:** hex bytes with placeholders: `vv` = the value as one byte (0–127), `vl vh` = the value as two 7-bit bytes, low byte first (0–16383, e.g. Zoom `F0 52 00 6E 31 03 02 vl vh F7`). The settings screen explains what is wrong with an invalid template.
 *   **Range and scaling:** each knob has a Min/Max (up to 16383, Min > Max inverts it), an offset for the displayed value, and an option to scale the controller's 0–127 onto Min–Max instead of clamping it.
 *   **On-screen control:** turn a knob by touch or with the remote to send its SysEx.
-*   **Remembered positions:** knob values are kept between restarts. Optionally, every SysEx knob sends its value to a device when it connects, so the device matches the knobs.
+*   **Remembered positions:** knob values are kept between restarts. Optionally, every SysEx knob sends its value to a device when it connects, so the device matches the knobs. A config can also carry a fixed SysEx that is sent first ("SysEx sent first" in Setup), e.g. a Zoom pedal's editor-mode message `F0 52 00 <id> 50 F7`, which the pedal needs before it accepts live parameter changes.
 
 ### Configs
 *   **Named configs:** save, load and delete. An "Unsaved changes" hint shows when pages or knobs differ from the saved file.

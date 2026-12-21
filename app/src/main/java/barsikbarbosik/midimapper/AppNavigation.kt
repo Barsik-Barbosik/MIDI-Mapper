@@ -184,7 +184,9 @@ data class MidiConfig(
     var configName: String = "Default",
     var selectedSourceDeviceName: String? = null,
     var selectedTargetDeviceName: String? = null,
-    var pages: List<KnobPage> = listOf(defaultKnobPage(1))
+    var pages: List<KnobPage> = listOf(defaultKnobPage(1)),
+    /** Fixed SysEx (no value placeholder) sent once to a connecting target before its knob values, e.g. Zoom editor mode. */
+    var resendPrelude: String = ""
 )
 
 
@@ -246,7 +248,7 @@ fun AppNavigation(
             val savedConfig by midiViewModel.savedConfig.collectAsState()
             SetupScreen(
                 midiConfig = midiConfig,
-                unsaved = savedConfig?.let { it.configName != midiConfig.configName || it.pages != midiConfig.pages } ?: true,
+                unsaved = savedConfig?.let { it.configName != midiConfig.configName || it.pages != midiConfig.pages || it.resendPrelude != midiConfig.resendPrelude } ?: true,
                 onConfigNameChange = { midiViewModel.updateConfigName(it) },
                 onSaveConfig = { midiViewModel.saveMidiConfig() },
                 onLoadConfig = { midiViewModel.loadMidiConfig(midiViewModel.configFileName(it)) },
@@ -256,6 +258,7 @@ fun AppNavigation(
                 onExportToUsb = { midiViewModel.exportToUsb() },
                 resendKnobs = midiViewModel.resendKnobs.collectAsState().value,
                 onResendKnobsChange = { midiViewModel.setResendKnobs(it) },
+                onResendPreludeChange = { midiViewModel.updateResendPrelude(it) },
                 usbConfigFiles = { midiViewModel.usbConfigFiles() },
                 onImportFromUsb = { midiViewModel.importFromUsb(it) },
                 getAvailableConfigs = { midiViewModel.getAvailableConfigs() },
@@ -1004,6 +1007,7 @@ fun SetupScreen(
     onExportToUsb: suspend () -> String,
     resendKnobs: Boolean,
     onResendKnobsChange: (Boolean) -> Unit,
+    onResendPreludeChange: (String) -> Unit,
     usbConfigFiles: suspend () -> List<java.io.File>,
     onImportFromUsb: suspend (java.io.File) -> String,
     getAvailableConfigs: () -> List<String>,
@@ -1158,6 +1162,21 @@ fun SetupScreen(
                 "Knob positions are kept between restarts. On: every knob with a SysEx sends its value to a " +
                     "target when it connects (e.g. after a replug), so the device matches the knobs.",
                 style = MaterialTheme.typography.bodySmall
+            )
+        }
+
+        if (resendKnobs) {
+            DialogTextField(
+                label = "SysEx sent first (optional)",
+                value = midiConfig.resendPrelude,
+                onValueChange = onResendPreludeChange,
+                modifier = Modifier.fillMaxWidth()
+            )
+            val preludeProblem = SysexParser.check(midiConfig.resendPrelude, 0, requireValue = false)
+            Text(
+                preludeProblem ?: "Sent once to a connecting device before the knob values, e.g. a Zoom's editor mode: F0 52 00 <id> 50 F7",
+                style = MaterialTheme.typography.bodySmall,
+                color = if (preludeProblem != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
 

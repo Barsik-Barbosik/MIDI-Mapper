@@ -30,7 +30,7 @@ object SysexParser {
      * Problem with a template, for the settings screen, or null if it is fine (blank = no SysEx = fine).
      * [maxValue]: the knob's largest value, to warn when `vv` would leave the 0..127 data byte range.
      */
-    fun check(template: String, maxValue: Int): String? {
+    fun check(template: String, maxValue: Int, requireValue: Boolean = true): String? {
         if (template.isBlank()) return null
         val tokens = tokens(template)
         val bad = tokens.firstOrNull { t ->
@@ -40,7 +40,7 @@ object SysexParser {
             bad != null -> "\"$bad\" is not a hex byte or a placeholder (vv, vl, vh)"
             !tokens.first().equals("F0", ignoreCase = true) -> "A SysEx message starts with F0"
             !tokens.last().equals("F7", ignoreCase = true) -> "A SysEx message ends with F7"
-            tokens.none { it.lowercase() in setOf("vv", "%v", "vl", "vh") } -> "No value placeholder: the knob's value isn't sent (vv, or vl vh)"
+            requireValue && tokens.none { it.lowercase() in setOf("vv", "%v", "vl", "vh") } -> "No value placeholder: the knob's value isn't sent (vv, or vl vh)"
             maxValue > 127 && tokens.any { it.lowercase() in setOf("vv", "%v") } ->
                 "Max is above 127: vv can only carry 0\u2013127, use vl vh (two bytes) instead"
             else -> null

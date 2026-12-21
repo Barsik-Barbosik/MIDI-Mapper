@@ -129,3 +129,20 @@ object KnobMapping {
     fun clamp(knob: KnobSettings, value: Int): Int =
         value.coerceIn(minOf(knob.minValue, knob.maxValue), maxOf(knob.minValue, knob.maxValue))
 }
+
+object KnobResend {
+    /**
+     * The messages sent to a target that just connected: the current value of every knob (flat list in page
+     * order, [values] by global index) that has a SysEx, preceded by [prelude] (a fixed SysEx such as a Zoom's
+     * editor-mode message) if there is at least one knob message. An invalid prelude is skipped.
+     */
+    fun messages(prelude: String, knobs: List<KnobSettings>, values: List<Int>): List<ByteArray> {
+        val knobMessages = knobs.mapIndexedNotNull { i, knob ->
+            if (knob.sysex.isBlank()) null
+            else SysexParser.build(knob.sysex, KnobMapping.clamp(knob, values.getOrElse(i) { 0 }))
+        }
+        if (knobMessages.isEmpty()) return emptyList()
+        val first = if (SysexParser.check(prelude, 0, requireValue = false) == null) SysexParser.build(prelude, 0) else null
+        return listOfNotNull(first) + knobMessages
+    }
+}

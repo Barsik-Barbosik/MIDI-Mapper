@@ -137,4 +137,16 @@ class ConfigOpsTest {
         assertEquals(listOf(7, 0, 9), KnobValues.decode("7,x,9", 3))       // damaged entry
         assertEquals(emptyList<Int>(), KnobValues.decode("", 0))
     }
+
+    @Test fun resendPreludeSurvivesExportAndImport() {
+        val config = MidiConfig(configName = "Z", pages = listOf(page("A", 1)), resendPrelude = "F0 52 00 66 50 F7")
+        val back = (ConfigFiles.parse(ConfigFiles.toJson(config)) as ConfigFiles.Parsed.Ok).config
+        assertEquals("F0 52 00 66 50 F7", back.resendPrelude)
+    }
+
+    @Test fun configWithoutPreludeStillImports() {
+        val old = """{"configName":"Old","pages":[{"name":"P","knobSettings":[{"name":"k","minValue":0,"maxValue":127,"sysex":"","offset":0,"color":-1}]}]}"""
+        val config = (ConfigFiles.parse(old) as ConfigFiles.Parsed.Ok).config
+        assertEquals("", config.resendPrelude)
+    }
 }

@@ -561,11 +561,8 @@ class MidiViewModel private constructor(private val context: Context) {
      * [SYSEX_GAP_MS] apart so a slow device (the Zoom parses each one) isn't flooded.
      */
     private fun sendKnobState(ep: Endpoint, s: Int) {
-        val values = _knobValues.value
-        val messages = _midiConfig.value.pages.flatMap { it.knobSettings }.mapIndexedNotNull { i, knob ->
-            if (knob.sysex.isBlank()) null
-            else SysexParser.build(knob.sysex, KnobMapping.clamp(knob, values.getOrElse(i) { 0 }))
-        }
+        val config = _midiConfig.value
+        val messages = KnobResend.messages(config.resendPrelude, config.pages.flatMap { it.knobSettings }, _knobValues.value)
         messages.forEachIndexed { i, msg ->
             midiHandler.postDelayed({
                 // the device may have left, or the session ended, meanwhile
@@ -825,6 +822,10 @@ class MidiViewModel private constructor(private val context: Context) {
 
     fun updateConfigName(name: String) {
         _midiConfig.value = _midiConfig.value.copy(configName = name)
+    }
+
+    fun updateResendPrelude(sysex: String) {
+        _midiConfig.update { it.copy(resendPrelude = sysex.trim()) }
     }
 
     // ---- status ----
