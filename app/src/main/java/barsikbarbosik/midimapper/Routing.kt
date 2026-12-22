@@ -113,36 +113,98 @@ fun panicBurst(): ByteArray {
     return burst
 }
 
-/** How a knob reacts to an incoming CC. */
-object KnobMapping {
-    /** True if a CC [cc] on MIDI channel [channel] (1..16) drives [knob]. */
-    fun matches(knob: KnobSettings, cc: Int, channel: Int) =
-        knob.cc == cc && (knob.channel == null || knob.channel == channel)
+/**
+ * How a control reacts to an incoming CC and what it sends. A control's state is an Int whose meaning depends on
+ * its type (see [ControlSettings]); [sentValue] turns it into the value its SysEx carries.
+ */
+object ControlMapping {
+    /** True if a CC [cc] on MIDI channel [channel] (1..16) drives [control]. */
+    fun matches(control: ControlSettings, cc: Int, channel: Int) =
+        control.cc == cc && (control.channel == null || control.channel == channel)
 
-    /** The knob value for a CC value 0..127: scaled onto min..max if [KnobSettings.scale], else as is. */
-    fun knobValue(knob: KnobSettings, ccValue: Int): Int =
-        if (knob.scale && knob.maxValue != knob.minValue) {
-            knob.minValue + Math.round(ccValue * (knob.maxValue - knob.minValue) / 127f)
+    /** The knob / slider value for a CC value 0..127: scaled onto min..max if [ControlSettings.scale], else as is. */
+    fun knobValue(control: ControlSettings, ccValue: Int): Int =
+        if (control.scale && control.maxValue != control.minValue) {
+            control.minValue + Math.round(ccValue * (control.maxValue - control.minValue) / 127f)
         } else ccValue
 
-    /** [value] limited to the knob's range; min > max is allowed (an inverted knob), unlike coerceIn. */
-    fun clamp(knob: KnobSettings, value: Int): Int =
-        value.coerceIn(minOf(knob.minValue, knob.maxValue), maxOf(knob.minValue, knob.maxValue))
+    /**
+     * The control's new state for an incoming CC value 0..127 ([current]: its state now), or null if the CC
+     * leaves it as it is (a flip-on-press toggle's release, a select value that matches no option).
+     */
+    fun stateFromCc(control: ControlSettings, ccValue: Int, current: Int): Int? = when (control.type) {
+        ControlType.KNOB, ControlType.SLIDER -> clamp(control, knobValue(control, ccValue))
+        ControlType.TOGGLE ->
+            if (control.flipOnPress) (if (ccValue > 0) (if (current != 0) 0 else 1) else null)
+            else if (ccValue >= 64) 1 else 0
+        ControlType.BUTTON -> if (ccValue > 0) 1 else 0
+        ControlType.SELECT, ControlType.LIST -> {
+            val n = control.options.size
+            when {
+                n == 0 -> null
+                control.scale -> (ccValue * n / 128).coerceIn(0, n - 1)
+                else -> control.options.indexOfFirst { it.value == ccValue }.takeIf { it >= 0 }
+            }
+        }
+    }
+
+    /** Whether changing to [state] sends the SysEx: always, except a button's release unless it asks for it. */
+    fun sendsOn(control: ControlSettings, state: Int): Boolean =
+        control.type != ControlType.BUTTON || state != 0 || control.sendOnRelease
+
+    /** The value the control's SysEx carries in [state], or null if there is none (no such option). */
+    fun sentValue(control: ControlSettings, state: Int): Int? = when (control.type) {
+        ControlType.KNOB, ControlType.SLIDER -> clamp(control, state)
+        ControlType.TOGGLE, ControlType.BUTTON -> if (state != 0) control.maxValue else control.minValue
+        ControlType.SELECT, ControlType.LIST -> control.options.getOrNull(state)?.value
+    }
+
+    /** The largest value the control can send, for [SysexParser.check]. */
+    fun maxSent(control: ControlSettings): Int = when (control.type) {
+        ControlType.SELECT, ControlType.LIST -> control.options.maxOfOrNull { it.value } ?: 0
+        else -> maxOf(control.minValue, control.maxValue)
+    }
+
+    /** A button may send a fixed message (e.g. tap tempo); every other type needs a value placeholder. */
+    fun needsValue(control: ControlSettings) = control.type != ControlType.BUTTON
+
+    /** Lowest / highest state of [control] (for the remote's arrow keys and for clamping). */
+    fun stateRange(control: ControlSettings): IntRange = when (control.type) {
+        ControlType.KNOB, ControlType.SLIDER ->
+            minOf(control.minValue, control.maxValue)..maxOf(control.minValue, control.maxValue)
+        ControlType.TOGGLE, ControlType.BUTTON -> 0..1
+        ControlType.SELECT, ControlType.LIST -> 0..maxOf(0, control.options.size - 1)
+    }
+
+    /**
+     * The state to keep when a control's settings change from [old] to [new]: a knob value stays for a knob or
+     * slider (clamped), anything else starts over at 0 when the type changes; an option index stays in range.
+     */
+    fun carryState(old: ControlSettings, new: ControlSettings, state: Int): Int {
+        val knobLike = setOf(ControlType.KNOB, ControlType.SLIDER)
+        if (old.type != new.type && !(old.type in knobLike && new.type in knobLike)) return 0
+        return if (new.type == ControlType.BUTTON) 0 else state.coerceIn(stateRange(new))
+    }
+
+    /** [value] limited to the knob's range; min > max is allowed (an inverted knob), unlike coerceIn(min, max). */
+    fun clamp(control: ControlSettings, value: Int): Int =
+        value.coerceIn(minOf(control.minValue, control.maxValue), maxOf(control.minValue, control.maxValue))
 }
 
-object KnobResend {
+object ControlResend {
     /**
-     * The messages sent to a target that just connected: the current value of every knob (flat list in page
+     * The messages sent to a target that just connected: the current state of every control (flat list in page
      * order, [values] by global index) that has a SysEx, preceded by [prelude] (a fixed SysEx such as a Zoom's
-     * editor-mode message) if there is at least one knob message. An invalid prelude is skipped.
+     * editor-mode message) if there is at least one control message. Buttons aren't resent (they are actions,
+     * not states); an invalid prelude is skipped.
      */
-    fun messages(prelude: String, knobs: List<KnobSettings>, values: List<Int>): List<ByteArray> {
-        val knobMessages = knobs.mapIndexedNotNull { i, knob ->
-            if (knob.sysex.isBlank()) null
-            else SysexParser.build(knob.sysex, KnobMapping.clamp(knob, values.getOrElse(i) { 0 }))
+    fun messages(prelude: String, controls: List<ControlSettings>, values: List<Int>): List<ByteArray> {
+        val controlMessages = controls.mapIndexedNotNull { i, control ->
+            if (control.sysex.isBlank() || control.type == ControlType.BUTTON) null
+            else ControlMapping.sentValue(control, values.getOrElse(i) { 0 })?.let { SysexParser.build(control.sysex, it) }
         }
-        if (knobMessages.isEmpty()) return emptyList()
+        if (controlMessages.isEmpty()) return emptyList()
         val first = if (SysexParser.check(prelude, 0, requireValue = false) == null) SysexParser.build(prelude, 0) else null
-        return listOfNotNull(first) + knobMessages
+        return listOfNotNull(first) + controlMessages
     }
 }

@@ -40,7 +40,7 @@ object SysexParser {
             bad != null -> "\"$bad\" is not a hex byte or a placeholder (vv, vl, vh)"
             !tokens.first().equals("F0", ignoreCase = true) -> "A SysEx message starts with F0"
             !tokens.last().equals("F7", ignoreCase = true) -> "A SysEx message ends with F7"
-            requireValue && tokens.none { it.lowercase() in setOf("vv", "%v", "vl", "vh") } -> "No value placeholder: the knob's value isn't sent (vv, or vl vh)"
+            requireValue && tokens.none { it.lowercase() in setOf("vv", "%v", "vl", "vh") } -> "No value placeholder: the control's value isn't sent (vv, or vl vh)"
             maxValue > 127 && tokens.any { it.lowercase() in setOf("vv", "%v") } ->
                 "Max is above 127: vv can only carry 0\u2013127, use vl vh (two bytes) instead"
             else -> null

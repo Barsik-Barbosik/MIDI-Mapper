@@ -1,5 +1,7 @@
 package barsikbarbosik.midimapper.ui.screens
 
+import barsikbarbosik.midimapper.ui.controls.IconLabel
+import androidx.compose.material.icons.filled.RestartAlt
 import android.media.midi.MidiDeviceInfo
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -123,7 +125,7 @@ fun DevicesScreen(
                     TextButton(
                         onClick = { set(DeviceFilter()) },
                         modifier = Modifier.focusOutline()
-                    ) { Text("Reset: let everything pass") }
+                    ) { IconLabel(Icons.Filled.RestartAlt, "Reset: let everything pass") }
                 }
             }
         }

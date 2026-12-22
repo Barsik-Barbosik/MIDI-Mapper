@@ -1,5 +1,7 @@
 package barsikbarbosik.midimapper
 
+import androidx.compose.material.icons.automirrored.filled.ExitToApp
+import androidx.compose.material.icons.Icons
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.KeyEvent
@@ -104,6 +106,7 @@ class MainActivity : ComponentActivity() {
                         else if (bridgeStatus.active) "The bridge stops and the MIDI devices are released."
                         else "The app closes.",
                         confirmText = "Exit",
+                        confirmIcon = Icons.AutoMirrored.Filled.ExitToApp,
                         onConfirm = { confirmExit = false; finish() },
                         onDismiss = { confirmExit = false }
                     )
@@ -111,16 +114,16 @@ class MainActivity : ComponentActivity() {
 
                 val route = currentBackStackEntry?.destination?.route
                 val pageCount = midiConfig.pages.size
-                // the page shown on the knobs screen (kept while away, so "Knobs" in the rail reopens it);
+                // the page shown on the controls screen (kept while away, so "Controls" in the rail reopens it);
                 // a page flip only changes this, the screen stays and swaps its knobs
-                var knobPage by rememberSaveable { mutableIntStateOf(0) }
-                val shownPage = knobPage.coerceIn(0, maxOf(0, pageCount - 1))
+                var controlPage by rememberSaveable { mutableIntStateOf(0) }
+                val shownPage = controlPage.coerceIn(0, maxOf(0, pageCount - 1))
                 val showPage = { p: Int ->
                     if (p != shownPage) viewModel.cancelLearning() // a pending MIDI-learn belongs to the old page
-                    knobPage = p
+                    controlPage = p
                 }
-                val onKnobs = route == "knobs"
-                val pageIndex = if (onKnobs || route?.startsWith("knob-settings/") == true) shownPage else null
+                val onKnobs = route == "controls"
+                val pageIndex = if (onKnobs || route?.startsWith("control-settings/") == true) shownPage else null
 
                 SideEffect {
                     pageStep = when {
@@ -131,7 +134,7 @@ class MainActivity : ComponentActivity() {
                                 d < 0 -> navController.goTo("main")
                             }
                         }
-                        route == "main" -> { d -> if (d > 0 && pageCount > 0) { showPage(0); navController.goTo("knobs") } }
+                        route == "main" -> { d -> if (d > 0 && pageCount > 0) { showPage(0); navController.goTo("controls") } }
                         else -> null
                     }
                 }
@@ -140,19 +143,19 @@ class MainActivity : ComponentActivity() {
                     route == "main" -> Destination.HOME
                     route == "devices" -> Destination.DEVICES
                     route == "setup" -> Destination.SETUP
-                    pageIndex != null -> Destination.KNOBS
+                    pageIndex != null -> Destination.CONTROLS
                     else -> null
                 }
                 val title = when {
-                    route?.contains("knob-settings") == true -> "Knob settings"
-                    pageIndex != null -> "Knobs"
+                    route?.contains("control-settings") == true -> "Control settings"
+                    pageIndex != null -> "Controls"
                     current == Destination.HOME -> "MIDI Mapper"
                     else -> current?.label ?: ""
                 }
                 val onNavigate = { d: Destination ->
                     when (d) {
                         Destination.HOME -> navController.goTo("main")
-                        Destination.KNOBS -> navController.goTo("knobs")
+                        Destination.CONTROLS -> navController.goTo("controls")
                         Destination.DEVICES -> navController.goTo("devices")
                         Destination.SETUP -> navController.goTo("setup")
                     }
@@ -172,7 +175,7 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(panicSent) {
                     val sent = panicSent ?: return@LaunchedEffect
                     if (SystemClock.uptimeMillis() - sent.first > 2000) return@LaunchedEffect // old press
-                    notify("All notes off sent to ${sent.second} device${if (sent.second == 1) "" else "s"} \u2713")
+                    notify("Panic: all notes off sent to ${sent.second} device${if (sent.second == 1) "" else "s"} \u2713")
                 }
 
                 CompositionLocalProvider(LocalHint provides hint, LocalNotify provides notify) {
@@ -198,8 +201,8 @@ class MainActivity : ComponentActivity() {
                                             modifier = Modifier.fillMaxSize(),
                                             midiViewModel = viewModel,
                                             navController = navController,
-                                            knobPage = shownPage,
-                                            onKnobPageChange = showPage
+                                            controlPage = shownPage,
+                                            onControlPageChange = showPage
                                         )
                                         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
                                     }

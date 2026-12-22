@@ -1,5 +1,8 @@
 package barsikbarbosik.midimapper.ui.controls
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material.icons.filled.Close
 import android.content.Context
 import android.view.inputmethod.InputMethodManager
 import androidx.compose.foundation.background
@@ -21,6 +24,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
@@ -77,13 +81,18 @@ fun PickerButton(
     onPick: (index: Int, name: String) -> Unit,
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    containerColor: Color = Color.Transparent // e.g. white where the button sits on the grey page, not on a card
 ) {
     var open by remember { mutableStateOf(false) }
     OutlinedButton(
         onClick = { open = true },
         modifier = modifier.focusOutline(),
         enabled = enabled,
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = containerColor,
+            disabledContainerColor = containerColor
+        ),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
     ) {
         if (icon != null) {
@@ -102,15 +111,20 @@ fun PickerButton(
     }
 }
 
-/** The list dialog of [PickerButton]: focusable rows, the first one focused; Back or Cancel closes it. */
+/**
+ * The list dialog of [PickerButton]: focusable rows, the first one focused (or [selected], which is also marked
+ * with a check); Back or Cancel closes it.
+ */
 @Composable
 fun PickerDialog(
     title: String,
     names: List<String>,
     onPick: (index: Int) -> Unit,
     onDismiss: () -> Unit,
-    icons: List<ImageVector>? = null
+    icons: List<ImageVector>? = null,
+    selected: Int? = null
 ) {
+    val focusIndex = (selected ?: 0).coerceIn(0, maxOf(0, names.size - 1))
     val firstFocus = remember { FocusRequester() }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -126,21 +140,30 @@ fun PickerDialog(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .focusOutline()
-                                .then(if (index == 0) Modifier.focusRequester(firstFocus) else Modifier)
+                                .then(if (index == focusIndex) Modifier.focusRequester(firstFocus) else Modifier)
                         ) {
                             icons?.getOrNull(index)?.let {
                                 Icon(it, contentDescription = null)
                                 Spacer(Modifier.size(ButtonDefaults.IconSpacing))
                             }
                             Text(name, modifier = Modifier.weight(1f))
+                            if (index == selected) Icon(Icons.Filled.Check, contentDescription = "Chosen")
                         }
                     }
                 }
                 LaunchedEffect(Unit) { firstFocus.requestFocus() }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss, modifier = Modifier.focusOutline()) { Text("Cancel") } }
+        confirmButton = { TextButton(onClick = onDismiss, modifier = Modifier.focusOutline()) { IconLabel(Icons.Filled.Close, "Cancel") } }
     )
+}
+
+/** A button's content: icon + text, the way every button in the app shows it. */
+@Composable
+fun IconLabel(icon: ImageVector, text: String, color: Color = Color.Unspecified) {
+    Icon(icon, contentDescription = null, tint = if (color == Color.Unspecified) LocalContentColor.current else color)
+    Spacer(Modifier.size(ButtonDefaults.IconSpacing))
+    Text(text, color = color)
 }
 
 /**
@@ -180,7 +203,7 @@ fun Section(
     Surface(
         modifier = modifier,
         shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+        color = MaterialTheme.colorScheme.surfaceContainerLow
     ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
@@ -286,8 +309,8 @@ fun TextInputDialog(
                 showKeyboard()
             }
         },
-        confirmButton = { TextButton(onClick = apply, modifier = Modifier.focusOutline()) { Text("OK") } },
-        dismissButton = { TextButton(onClick = onDismiss, modifier = Modifier.focusOutline()) { Text("Cancel") } }
+        confirmButton = { TextButton(onClick = apply, modifier = Modifier.focusOutline()) { IconLabel(Icons.Filled.Check, "OK") } },
+        dismissButton = { TextButton(onClick = onDismiss, modifier = Modifier.focusOutline()) { IconLabel(Icons.Filled.Close, "Cancel") } }
     )
 }
 
@@ -298,7 +321,8 @@ fun ConfirmDialog(
     text: String,
     confirmText: String,
     onConfirm: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    confirmIcon: ImageVector = Icons.Filled.Check
 ) {
     val cancelFocus = remember { FocusRequester() }
     AlertDialog(
@@ -307,11 +331,11 @@ fun ConfirmDialog(
         text = { Text(text) },
         confirmButton = {
             TextButton(onClick = onConfirm, modifier = Modifier.focusOutline()) {
-                Text(confirmText, color = MaterialTheme.colorScheme.error)
+                IconLabel(confirmIcon, confirmText, MaterialTheme.colorScheme.error)
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss, modifier = Modifier.focusOutline().focusRequester(cancelFocus)) { Text("Cancel") }
+            TextButton(onClick = onDismiss, modifier = Modifier.focusOutline().focusRequester(cancelFocus)) { IconLabel(Icons.Filled.Close, "Cancel") }
             // requested from inside the dialog's window: from the screen behind it the request finds nothing
             LaunchedEffect(Unit) { cancelFocus.requestFocus() }
         }

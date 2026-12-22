@@ -1,5 +1,7 @@
 package barsikbarbosik.midimapper.ui
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.foundation.background
 import barsikbarbosik.midimapper.ui.theme.MidiGreenDark
 import barsikbarbosik.midimapper.ui.controls.focusRing
@@ -118,12 +120,25 @@ fun ScreenHint(text: String) {
     }
 }
 
+/** A thin line along the top or bottom edge, separating the strips from the page. */
+@Composable
+private fun Modifier.edgeLine(top: Boolean): Modifier {
+    val color = MaterialTheme.colorScheme.outlineVariant
+    return drawWithContent {
+        drawContent()
+        val w = 1.dp.toPx()
+        val y = if (top) w / 2f else size.height - w / 2f
+        drawLine(color, Offset(0f, y), Offset(size.width, y), strokeWidth = w)
+    }
+}
+
 @Composable
 fun HintLine(state: HintState, modifier: Modifier = Modifier) {
     Row(
         modifier = modifier
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.surfaceVariant)
+            .edgeLine(top = true)
             .padding(horizontal = 12.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -163,7 +178,7 @@ fun StatusStrip(
         status.state == BridgeState.IDLE -> MaterialTheme.colorScheme.outline
         else -> MidiOrange // waiting / connecting
     }
-    Surface(modifier = modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surfaceVariant) {
+    Surface(modifier = modifier.fillMaxWidth().edgeLine(top = false), color = MaterialTheme.colorScheme.surfaceVariant) {
         Row(
             modifier = Modifier.heightIn(min = 44.dp).padding(horizontal = 12.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -222,9 +237,9 @@ fun StatusStrip(
 /** Top-level destinations of the navigation rail / bar. */
 enum class Destination(val label: String, val icon: ImageVector, val hint: String) {
     HOME("Home", Icons.Filled.Home, "Home: choose devices and connect the bridge; incoming MIDI is shown on the right."),
-    KNOBS("Knobs", Icons.Filled.Tune, "Knobs: on-screen knobs that turn controller CCs into SysEx."),
+    CONTROLS("Controls", Icons.Filled.Tune, "Controls: on-screen knobs, sliders, switches, buttons and lists that turn controller CCs into SysEx."),
     DEVICES("Devices", Icons.Filled.Usb, "Devices: per-device filters (what each device may send and receive)."),
-    SETUP("Setup", Icons.Filled.Settings, "Setup: save, load, export and import configs; add and arrange knob pages.")
+    SETUP("Setup", Icons.Filled.Settings, "Setup: save, load, export and import configs; add and arrange control pages.")
 }
 
 /** Landscape / TV: a rail on the left, always reachable with LEFT from the screen. */

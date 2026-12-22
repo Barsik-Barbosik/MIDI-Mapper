@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- App icon: a knob like the app's RotaryKnob (300 degree track from 120 degrees, value arc, cap, pointer).
-     Kept inside the adaptive-icon safe zone (radius 33 around the centre). -->
+<!-- App icon: a knob whose face is a MIDI socket. The socket turns with the value: its key notch is the
+     pointer. 300 degree track from 120 degrees (like RotaryKnob), orange value arc. Inside the adaptive-icon
+     safe zone (radius 33 around the centre). -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
@@ -8,24 +9,31 @@
     android:viewportHeight="108">
     <!-- track -->
     <path
-        android:pathData="M41,76.52A26,26 0,1 1,67 76.52"
+        android:pathData="M39.25,79.55A29.5,29.5 0,1 1,68.75,79.55"
         android:strokeWidth="5"
-        android:strokeColor="#59FFFFFF"
+        android:strokeColor="#FF78C8BD"
         android:strokeLineCap="round" />
     <!-- value arc -->
     <path
-        android:pathData="M41,76.52A26,26 0,1 1,76.52 41"
+        android:pathData="M39.25,79.55A29.5,29.5 0,1 1,79.55,39.25"
         android:strokeWidth="5"
-        android:strokeColor="#FFFFFFFF"
+        android:strokeColor="#FFFF7C0A"
         android:strokeLineCap="round" />
-    <!-- cap -->
+    <!-- white rim, dark socket face -->
     <path
         android:fillColor="#FFFFFFFF"
-        android:pathData="M54,37A17,17 0,1 1,54 71A17,17 0,1 1,54 37Z" />
-    <!-- pointer -->
+        android:pathData="M31,54a23,23 0,1 0,46,0a23,23 0,1 0,-46,0Z" />
     <path
-        android:pathData="M57.46,52L65.26,47.5"
-        android:strokeWidth="4"
-        android:strokeColor="#FF0B5249"
-        android:strokeLineCap="round" />
+        android:fillColor="#FF0E685D"
+        android:pathData="M34,54a20,20 0,1 0,40,0a20,20 0,1 0,-40,0Z" />
+    <!-- the five pins, opposite the notch -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M57.2,64.39a2.8,2.8 0,1 0,5.6,0a2.8,2.8 0,1 0,-5.6,0ZM48.09,65.59a2.8,2.8 0,1 0,5.6,0a2.8,2.8 0,1 0,-5.6,0ZM40.81,60a2.8,2.8 0,1 0,5.6,0a2.8,2.8 0,1 0,-5.6,0ZM39.61,50.89a2.8,2.8 0,1 0,5.6,0a2.8,2.8 0,1 0,-5.6,0ZM45.2,43.61a2.8,2.8 0,1 0,5.6,0a2.8,2.8 0,1 0,-5.6,0Z" />
+    <!-- key notch = pointer -->
+    <path
+        android:pathData="M66.47,46.8L70.97,44.2"
+        android:strokeWidth="5.2"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="butt" />
 </vector>

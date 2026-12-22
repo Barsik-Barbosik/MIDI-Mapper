@@ -80,7 +80,7 @@ object SettingsManager {
     private fun defaultConfig(configName: String): MidiConfig {
         return MidiConfig(
             configName = configName,
-            pages = listOf(defaultKnobPage(1))
+            pages = listOf(defaultControlPage(1))
         )
     }
 }

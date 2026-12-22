@@ -77,8 +77,8 @@ class MidiViewModel private constructor(private val context: Context) {
         private const val PREFS = "midimapper_prefs"
         private const val PREF_AUTO_CONNECT = "auto_connect"
         private const val PREF_REVERSE = "reverse_routing"
-        private const val PREF_RESEND_KNOBS = "resend_knobs"
-        private const val PREF_KNOB_VALUES = "knob_values:" // + config file name
+        private const val PREF_RESEND_CONTROLS = "resend_knobs"
+        private const val PREF_CONTROL_VALUES = "knob_values:" // + config file name
         private const val SYSEX_GAP_MS = 20L // between the knob SysEx sent to a device that just connected
         private const val PREF_CONFIG = "last_config_file"
         private const val MAX_IMPORT_BYTES = 2 * 1024 * 1024
@@ -133,16 +133,16 @@ class MidiViewModel private constructor(private val context: Context) {
     val savedConfig: StateFlow<MidiConfig?> = _savedConfig.asStateFlow()
     val midiConfig: StateFlow<MidiConfig> = _midiConfig.asStateFlow()
 
-    private val _learningKnobIndex = MutableStateFlow<Pair<Int, Int>?>(null)
-    /** (pageIndex, knobIndex) waiting for a CC from a controller, or null. */
-    val learningKnob: StateFlow<Pair<Int, Int>?> = _learningKnobIndex.asStateFlow()
+    private val _learningControl = MutableStateFlow<Pair<Int, Int>?>(null)
+    /** (pageIndex, controlIndex) waiting for a CC from a controller, or null. */
+    val learningControl: StateFlow<Pair<Int, Int>?> = _learningControl.asStateFlow()
 
     /** Last MIDI-learned (cc, channel 1..16), for the knob settings screen. */
     private val _learnedCc = MutableStateFlow<Pair<Int, Int>?>(null)
     val learnedCc: StateFlow<Pair<Int, Int>?> = _learnedCc.asStateFlow()
 
-    private val _knobValues = MutableStateFlow(emptyList<Int>())
-    val knobValues: StateFlow<List<Int>> = _knobValues.asStateFlow()
+    private val _controlValues = MutableStateFlow(emptyList<Int>())
+    val controlValues: StateFlow<List<Int>> = _controlValues.asStateFlow()
 
     private val _bridgeStatus = MutableStateFlow(BridgeStatus())
     val bridgeStatus: StateFlow<BridgeStatus> = _bridgeStatus.asStateFlow()
@@ -160,12 +160,12 @@ class MidiViewModel private constructor(private val context: Context) {
     val reverseRouting: StateFlow<Boolean> = _reverseRouting.asStateFlow()
 
     /** Send every SysEx knob's value to a target when it connects (off: knobs only send when they move). */
-    private val _resendKnobs = MutableStateFlow(prefs.getBoolean(PREF_RESEND_KNOBS, false))
-    val resendKnobs: StateFlow<Boolean> = _resendKnobs.asStateFlow()
+    private val _resendControls = MutableStateFlow(prefs.getBoolean(PREF_RESEND_CONTROLS, false))
+    val resendControls: StateFlow<Boolean> = _resendControls.asStateFlow()
 
-    fun setResendKnobs(enabled: Boolean) {
-        _resendKnobs.value = enabled
-        prefs.edit().putBoolean(PREF_RESEND_KNOBS, enabled).apply()
+    fun setResendControls(enabled: Boolean) {
+        _resendControls.value = enabled
+        prefs.edit().putBoolean(PREF_RESEND_CONTROLS, enabled).apply()
     }
 
     // ---- per-device filters (global, not per config) ----
@@ -259,35 +259,36 @@ class MidiViewModel private constructor(private val context: Context) {
         // with "any" targets the sender is one of them: never send its own messages back to it
         val exclude = if (sessionTarget == null) from.id else -1
 
-        val learning = _learningKnobIndex.value
+        val learning = _learningControl.value
         if (learning != null) {
-            val (pageIndex, knobIndex) = learning
+            val (pageIndex, controlIndex) = learning
             if (msg.size >= 2 && msg[0].toInt() and 0xF0 == 0xB0) { // Control Change
                 val cc = msg[1].toInt()
                 val channel = (msg[0].toInt() and 0x0F) + 1 // learn the controller's channel too
                 _learnedCc.value = cc to channel
-                val current = _midiConfig.value.pages[pageIndex].knobSettings[knobIndex]
-                updateKnobSetting(pageIndex, knobIndex, current.copy(cc = cc, channel = channel))
-                _learningKnobIndex.value = null
+                val current = _midiConfig.value.pages[pageIndex].controls[controlIndex]
+                updateControl(pageIndex, controlIndex, current.copy(cc = cc, channel = channel))
+                _learningControl.value = null
             }
             return
         }
 
-        if (msg.size >= 3 && msg[0].toInt() and 0xF0 == 0xB0) { // Control Change: mapped to a knob?
+        if (msg.size >= 3 && msg[0].toInt() and 0xF0 == 0xB0) { // Control Change: mapped to a control?
             val cc = msg[1].toInt()
             val value = msg[2].toInt()
             val channel = (msg[0].toInt() and 0x0F) + 1
-            var globalKnobIndex = 0
+            var globalIndex = 0
             for (page in _midiConfig.value.pages) {
-                for (knob in page.knobSettings) {
-                    if (KnobMapping.matches(knob, cc, channel)) {
-                        // updates the knob (scaled onto min..max if the knob says so), sends its SysEx if any
-                        setKnob(globalKnobIndex, KnobMapping.knobValue(knob, value), exclude)
-                        if (knob.sysex.isNotBlank()) return       // replaced by the SysEx: don't forward the CC
+                for (control in page.controls) {
+                    if (ControlMapping.matches(control, cc, channel)) {
+                        // the control's new state (by its type's rules), which sends its SysEx if any
+                        val current = _controlValues.value.getOrElse(globalIndex) { 0 }
+                        ControlMapping.stateFromCc(control, value, current)?.let { setControl(globalIndex, it, exclude) }
+                        if (control.sysex.isNotBlank()) return    // replaced by the SysEx: don't forward the CC
                         sendToTargets(msg, timestamp, exclude, from.id)
                         return
                     }
-                    globalKnobIndex++
+                    globalIndex++
                 }
             }
         }
@@ -344,8 +345,9 @@ class MidiViewModel private constructor(private val context: Context) {
         held.clear()
         val burst = panicBurst()
         for (ep in endpoints.values) send(ep, burst, 0, force = true)
-        _panicSent.value = SystemClock.uptimeMillis() to endpoints.count { it.value.input != null }
-        logLines.addLast("All notes off sent to ${endpoints.size} device(s)")
+        val receivers = endpoints.count { it.value.input != null }
+        _panicSent.value = SystemClock.uptimeMillis() to receivers
+        logLines.addLast("Panic: all notes off sent to $receivers device${if (receivers == 1) "" else "s"}")
         while (logLines.size > LOG_LINES) logLines.removeFirst()
         scheduleUiFlush()
     }
@@ -435,7 +437,7 @@ class MidiViewModel private constructor(private val context: Context) {
 
         // knob positions survive restarts: saved a second after the last change (a sweep writes once)
         @OptIn(kotlinx.coroutines.FlowPreview::class)
-        scope.launch { _knobValues.drop(1).debounce(1000).collect { saveKnobValues(it) } }
+        scope.launch { _controlValues.drop(1).debounce(1000).collect { saveControlValues(it) } }
         onMidiThread { scheduleAutoConnect() }
     }
 
@@ -544,9 +546,9 @@ class MidiViewModel private constructor(private val context: Context) {
                 endpoints[info.id] = ep
                 _connectionError.value = null
                 refreshStatus()
-                if (_resendKnobs.value && ep.input != null && isTarget(info)) {
+                if (_resendControls.value && ep.input != null && isTarget(info)) {
                     // after the settle time: a device that was just plugged in may not listen yet
-                    midiHandler.postDelayed({ sendKnobState(ep, s) }, SETTLE_MS)
+                    midiHandler.postDelayed({ sendControlState(ep, s) }, SETTLE_MS)
                 }
             }, midiHandler)
         } catch (e: Exception) {
@@ -560,9 +562,9 @@ class MidiViewModel private constructor(private val context: Context) {
      * Sends the current value of every knob that has a SysEx to [ep] (a target that just connected), spaced
      * [SYSEX_GAP_MS] apart so a slow device (the Zoom parses each one) isn't flooded.
      */
-    private fun sendKnobState(ep: Endpoint, s: Int) {
+    private fun sendControlState(ep: Endpoint, s: Int) {
         val config = _midiConfig.value
-        val messages = KnobResend.messages(config.resendPrelude, config.pages.flatMap { it.knobSettings }, _knobValues.value)
+        val messages = ControlResend.messages(config.resendPrelude, config.pages.flatMap { it.controls }, _controlValues.value)
         messages.forEachIndexed { i, msg ->
             midiHandler.postDelayed({
                 // the device may have left, or the session ended, meanwhile
@@ -582,30 +584,37 @@ class MidiViewModel private constructor(private val context: Context) {
         refreshStatus()
     }
 
-    // ---- knobs and configs ----
+    // ---- controls and configs ----
 
-    fun startLearning(pageIndex: Int, knobIndex: Int) {
-        _learningKnobIndex.value = pageIndex to knobIndex
+    fun startLearning(pageIndex: Int, controlIndex: Int) {
+        _learningControl.value = pageIndex to controlIndex
         _learnedCc.value = null
     }
 
     fun cancelLearning() {
-        _learningKnobIndex.value = null
+        _learningControl.value = null
     }
 
-    fun updateKnobSetting(pageIndex: Int, knobIndex: Int, newSettings: KnobSettings) {
+    fun updateControl(pageIndex: Int, controlIndex: Int, newSettings: ControlSettings) {
         val currentConfig = _midiConfig.value
         val newPages = currentConfig.pages.toMutableList()
         val page = newPages.getOrNull(pageIndex) ?: return
-        val newKnobSettings = page.knobSettings.toMutableList()
+        val newControls = page.controls.toMutableList()
 
-        if (knobIndex >= 0 && knobIndex < newKnobSettings.size) {
-            newKnobSettings[knobIndex] = newSettings
-            val newPage = page.copy(knobSettings = newKnobSettings)
-            newPages[pageIndex] = newPage
+        if (controlIndex >= 0 && controlIndex < newControls.size) {
+            val old = newControls[controlIndex]
+            newControls[controlIndex] = newSettings
+            newPages[pageIndex] = page.copy(controls = newControls)
             // compare-and-set: the UI (settings screen) and the MIDI thread (MIDI learn) both write it
             if (!_midiConfig.compareAndSet(currentConfig, currentConfig.copy(pages = newPages))) {
-                updateKnobSetting(pageIndex, knobIndex, newSettings)
+                updateControl(pageIndex, controlIndex, newSettings)
+                return
+            }
+            // a new type (or fewer options) may make the old state meaningless
+            val global = currentConfig.pages.take(pageIndex).sumOf { it.controls.size } + controlIndex
+            _controlValues.update { values ->
+                if (global !in values.indices) values
+                else values.toMutableList().also { it[global] = ControlMapping.carryState(old, newSettings, it[global]) }
             }
         }
     }
@@ -613,13 +622,13 @@ class MidiViewModel private constructor(private val context: Context) {
     // Page edits move the flat knob values along with their pages (see PageOps). They run on the MIDI thread,
     // which also reads the config and values per message, so a page never changes under a mapping lookup.
     private fun editPages(change: (PagedState) -> PagedState?) = onMidiThread {
-        val next = change(PagedState(_midiConfig.value, _knobValues.value)) ?: return@onMidiThread
-        _learningKnobIndex.value = null // its (page, knob) pair would point elsewhere now
+        val next = change(PagedState(_midiConfig.value, _controlValues.value)) ?: return@onMidiThread
+        _learningControl.value = null // its (page, knob) pair would point elsewhere now
         _midiConfig.value = next.config
-        _knobValues.value = next.values
+        _controlValues.value = next.values
     }
 
-    fun addPage() = editPages { PageOps.add(it, defaultKnobPage(it.config.pages.size + 1)) }
+    fun addPage() = editPages { PageOps.add(it, defaultControlPage(it.config.pages.size + 1)) }
     fun movePage(from: Int, to: Int) = editPages { PageOps.move(it, from, to) }
     fun deletePage(index: Int) = editPages { PageOps.delete(it, index) }
     fun renamePage(index: Int, name: String) = editPages { s -> PageOps.rename(s.config, index, name)?.let { s.copy(config = it) } }
@@ -748,40 +757,38 @@ class MidiViewModel private constructor(private val context: Context) {
         return out.toByteArray()
     }
 
-    /** A knob turned on screen: sends its SysEx to every target. */
-    fun onKnobValueChange(knobIndex: Int, value: Int) = onMidiThread { setKnob(knobIndex, value, exclude = -1) }
+    /** A control used on screen (knob turned, switch flipped, button pressed/released, option chosen). */
+    fun onControlValueChange(controlIndex: Int, state: Int) = onMidiThread { setControl(controlIndex, state, exclude = -1) }
 
-    private fun setKnob(knobIndex: Int, value: Int, exclude: Int) {
-        if (knobIndex >= _knobValues.value.size) return
-        _knobValues.update { values -> values.toMutableList().also { if (knobIndex < it.size) it[knobIndex] = value } }
-        sendKnobSysex(knobIndex, value, exclude)
-    }
-
-    private fun sendKnobSysex(knobIndex: Int, value: Int, exclude: Int) {
-        var tempKnobIndex = knobIndex
-        var knobSetting: KnobSettings? = null
-        for (page in _midiConfig.value.pages) {
-            if (tempKnobIndex < page.knobSettings.size) {
-                knobSetting = page.knobSettings[tempKnobIndex]
-                break
-            }
-            tempKnobIndex -= page.knobSettings.size
-        }
-
-        if (knobSetting == null) return
-        val sysexBytes = SysexParser.build(knobSetting.sysex, KnobMapping.clamp(knobSetting, value))
-            ?: return
+    /** Sets a control's [state] (global index) and sends its SysEx to every target, if the change sends. */
+    private fun setControl(controlIndex: Int, state: Int, exclude: Int) {
+        if (controlIndex >= _controlValues.value.size) return
+        _controlValues.update { values -> values.toMutableList().also { if (controlIndex < it.size) it[controlIndex] = state } }
+        val control = controlAt(controlIndex) ?: return
+        if (!ControlMapping.sendsOn(control, state)) return
+        val value = ControlMapping.sentValue(control, state) ?: return
+        val sysexBytes = SysexParser.build(control.sysex, value) ?: return
         sendToTargets(sysexBytes, 0, exclude)
     }
 
-    private fun knobValuesKey() = PREF_KNOB_VALUES + ConfigFiles.fileNameFor(_midiConfig.value.configName)
+    /** The control at a global (flattened) index, without building a list (runs per MIDI message). */
+    private fun controlAt(globalIndex: Int): ControlSettings? {
+        var i = globalIndex
+        for (page in _midiConfig.value.pages) {
+            if (i < page.controls.size) return page.controls[i]
+            i -= page.controls.size
+        }
+        return null
+    }
 
-    private fun saveKnobValues(values: List<Int>) {
-        if (values.isNotEmpty()) prefs.edit().putString(knobValuesKey(), KnobValues.encode(values)).apply()
+    private fun controlValuesKey() = PREF_CONTROL_VALUES + ConfigFiles.fileNameFor(_midiConfig.value.configName)
+
+    private fun saveControlValues(values: List<Int>) {
+        if (values.isNotEmpty()) prefs.edit().putString(controlValuesKey(), ControlValues.encode(values)).apply()
     }
 
     fun loadMidiConfig(configName: String) {
-        saveKnobValues(_knobValues.value) // the config being left: keep its knobs (the debounce may not have run)
+        saveControlValues(_controlValues.value) // the config being left: keep its knobs (the debounce may not have run)
         val loadedConfig = SettingsManager.loadSettings(context, configName)
         _midiConfig.value = loadedConfig
         _savedConfig.value = loadedConfig
@@ -789,13 +796,13 @@ class MidiViewModel private constructor(private val context: Context) {
         // picks are names: a saved device that isn't plugged in stays picked (null = any connected device)
         _selectedSourceName.value = loadedConfig.selectedSourceDeviceName
         _selectedTargetName.value = loadedConfig.selectedTargetDeviceName
-        updateKnobValues()
+        updateControlValues()
         refreshStatus()
     }
 
-    private fun updateKnobValues() {
-        val totalKnobs = _midiConfig.value.pages.sumOf { it.knobSettings.size }
-        _knobValues.value = KnobValues.decode(prefs.getString(knobValuesKey(), null), totalKnobs)
+    private fun updateControlValues() {
+        val totalKnobs = _midiConfig.value.pages.sumOf { it.controls.size }
+        _controlValues.value = ControlValues.decode(prefs.getString(controlValuesKey(), null), totalKnobs)
     }
 
     fun getAvailableConfigs(): List<String> {
@@ -811,7 +818,7 @@ class MidiViewModel private constructor(private val context: Context) {
         SettingsManager.saveSettings(context, updatedConfig)
         _midiConfig.value = updatedConfig
         _savedConfig.value = updatedConfig
-        saveKnobValues(_knobValues.value) // under the (maybe new) config name too
+        saveControlValues(_controlValues.value) // under the (maybe new) config name too
         // config used by autoconnect/boot
         prefs.edit().putString(PREF_CONFIG, ConfigFiles.fileNameFor(updatedConfig.configName)).apply()
         onMidiThread {
@@ -887,9 +894,9 @@ class MidiViewModel private constructor(private val context: Context) {
                     "The hub links every connected device with every other one: plug in at least two.", active = true
                 )
                 sessionSource == null -> BridgeStatus(
-                    BridgeState.WAITING, "Waiting for a MIDI controller\u2026", active = true
+                    BridgeState.WAITING, "Waiting for the source device\u2026", active = true
                 )
-                else -> BridgeStatus(BridgeState.WAITING, "Waiting for a device to send to\u2026", active = true)
+                else -> BridgeStatus(BridgeState.WAITING, "Waiting for the target device\u2026", active = true)
             }
         }
     }

@@ -28,7 +28,14 @@ private val LightColorScheme = lightColorScheme(
     secondaryContainer = Color(0xFFD5EFEA),
     onSecondaryContainer = Color(0xFF0B3F39),
     surfaceVariant = Color(0xFFE2ECEA),
-    onSurfaceVariant = Color(0xFF3F4947)
+    onSurfaceVariant = Color(0xFF3F4947),
+    // a grey page (near-white reads as white on TVs), light cards and dialogs on it
+    background = Color(0xFFD8DDE1),
+    surface = Color(0xFFD8DDE1),
+    surfaceContainerLow = Color(0xFFF3F5F7),
+    surfaceContainer = Color(0xFFF3F5F7),
+    surfaceContainerHigh = Color(0xFFF3F5F7),
+    surfaceContainerHighest = Color(0xFFE6EAED)
 
     /* Other default colors to override
     background = Color(0xFFFFFBFE),
@@ -41,44 +48,57 @@ private val LightColorScheme = lightColorScheme(
     */
 )
 
+/**
+ * Control colours, in 16 columns. [body]: the swatches offered in a control's settings (the control's colour);
+ * [accent]: a darker partner in the same column, used for thin lines and markers where the body colour is too
+ * light to read on the pale panel (see ControlStyle.line). Black can't get darker: its accent is dark grey.
+ */
 object KnobColors {
-    val palette1 = listOf(
-        Color(0xFF9C0418),
-        Color(0xFFD21519),
-        Color(0xFFFF3E16),
-        Color(0xFFFF7C0A),
-        Color(0xFFFFCA00),
-        Color(0xFFEDFF00),
-        Color(0xFFB4FF00),
-        Color(0xFF36FF24),
-        Color(0xFF00FA46),
-        Color(0xFF00E76E),
-        Color(0xFF00CC9B),
-        Color(0xFF00AEC3),
-        Color(0xFF008CDF),
-        Color(0xFF0066EC),
-        Color(0xFF6839F2),
-        Color(0xFFA211F4)
+    val body = listOf(
+        Color(0xFF9C0418), // wine
+        Color(0xFFD21519), // red
+        Color(0xFFFF3E16), // vermilion
+        Color(0xFFFF7C0A), // orange
+        Color(0xFFFFCA00), // yellow
+        Color(0xFF00C850), // green
+        Color(0xFF00CC9B), // teal
+        Color(0xFF00AEC3), // petrol
+        Color(0xFF008CDF), // sky blue
+        Color(0xFF0066EC), // blue
+        Color(0xFF6839F2), // indigo
+        Color(0xFFA211F4), // purple
+        Color(0xFFFF44B9), // pink
+        Color(0xFFA0522D), // brown
+        Color(0xFF9E9E9E), // grey
+        Color(0xFF000000)  // black
     )
-    val palette2 = listOf(
+    val accent = listOf(
         Color(0xFF771630),
         Color(0xFFA92930),
         Color(0xFFE14D31),
-        Color(0xFFFA8542),
-        Color(0xFFFCCB59),
-        Color(0xFFEBF769),
-        Color(0xFFC2F76E),
-        Color(0xFF87E46F),
-        Color(0xFF46CA71),
-        Color(0xFF00B77C),
+        Color(0xFFC85A00),
+        Color(0xFFC99A00),
+        Color(0xFF008A38),
         Color(0xFF00A389),
         Color(0xFF008D96),
         Color(0xFF00749F),
         Color(0xFF0059A4),
         Color(0xFF4F39A5),
-        Color(0xFF751CA7)
+        Color(0xFF751CA7),
+        Color(0xFFC2307A),
+        Color(0xFF8B4200),
+        Color(0xFF7B7A7A),
+        Color(0xFF404040)
     )
+
+    /** Grey: the colour of a new control. */
+    val default = Color(0xFF9E9E9E)
+
+    /** The partner of a body colour (knob arc etc.); a colour not in the palette is its own accent. */
+    fun accentFor(color: Color): Color = body.indexOf(color).let { i -> if (i >= 0) accent[i] else color }
 }
+
+
 
 @Composable
 fun MidiMapperTheme(

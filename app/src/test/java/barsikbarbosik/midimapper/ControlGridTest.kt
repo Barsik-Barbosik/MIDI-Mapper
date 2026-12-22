@@ -5,9 +5,9 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-class KnobGridTest {
+class ControlGridTest {
     private fun fit(count: Int, w: Float, h: Float) =
-        KnobGrid.fit(count, w, h, label = 40f, spacing = 8f, ring = 8f)
+        ControlGrid.fit(count, w, h, label = 40f, spacing = 8f, ring = 8f)
 
     @Test
     fun tvLandscapeFitsAPageOfTwentyWithoutScrolling() {

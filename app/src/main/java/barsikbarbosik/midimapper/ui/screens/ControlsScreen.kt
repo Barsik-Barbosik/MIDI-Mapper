@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -48,6 +49,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
@@ -58,13 +60,22 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
-import barsikbarbosik.midimapper.KnobGrid
-import barsikbarbosik.midimapper.KnobPage
-import barsikbarbosik.midimapper.KnobSettings
+import barsikbarbosik.midimapper.ControlGrid
+import barsikbarbosik.midimapper.ControlMapping
+import barsikbarbosik.midimapper.ControlType
+import barsikbarbosik.midimapper.ControlPage
+import barsikbarbosik.midimapper.ControlSettings
 import barsikbarbosik.midimapper.ui.ScreenHint
 import barsikbarbosik.midimapper.ui.controls.EditOutlineColor
 import barsikbarbosik.midimapper.ui.controls.FocusOutlineColor
+import barsikbarbosik.midimapper.ui.controls.ButtonFace
+import barsikbarbosik.midimapper.ui.controls.ControlShape
+import barsikbarbosik.midimapper.ui.controls.ListFace
+import barsikbarbosik.midimapper.ui.controls.PickerDialog
 import barsikbarbosik.midimapper.ui.controls.RotaryKnob
+import barsikbarbosik.midimapper.ui.controls.SelectFace
+import barsikbarbosik.midimapper.ui.controls.ToggleFace
+import barsikbarbosik.midimapper.ui.controls.VerticalSlider
 import barsikbarbosik.midimapper.ui.controls.focusOutline
 import barsikbarbosik.midimapper.ui.controls.focusRing
 import barsikbarbosik.midimapper.ui.hint
@@ -76,19 +87,19 @@ private val RING_ROOM = 8.dp      // the focus ring is drawn 2 dp + 5 dp outside
 private val LABEL_HEIGHT = 36.dp  // name + mapping line under a knob
 
 /**
- * A page of knobs, sized so the whole page fits the screen (no scrolling on a TV); on a narrow screen it falls
+ * A page of controls (knobs, sliders, switches, buttons, select boxes and lists), one equal cell each, sized so the whole page fits the screen (no scrolling on a TV); on a narrow screen it falls
  * back to a scrolling grid. Header: page chips (switch page) and the Configure / Done toggle.
  * Switching pages keeps this screen and its tiles (the grid reuses them by index), only their settings and
  * values change: much faster than a new screen per page on the TV box.
  */
 @Composable
-fun KnobsScreen(
-    pages: List<KnobPage>,
+fun ControlsScreen(
+    pages: List<ControlPage>,
     pageIndex: Int,
     onGoToPage: (Int) -> Unit,
-    knobValues: List<Int>,
-    knobSettings: List<KnobSettings>,
-    onKnobValueChange: (Int, Int) -> Unit,
+    controlValues: List<Int>,
+    controls: List<ControlSettings>,
+    onControlValueChange: (Int, Int) -> Unit,
     learningIndex: Int?,
     bridgeActive: Boolean,
     onStartLearning: (Int) -> Unit,
@@ -96,15 +107,15 @@ fun KnobsScreen(
     navController: NavController
 ) {
     var isConfigurable by rememberSaveable { mutableStateOf(false) }
-    // the knob whose settings were opened: it gets the remote focus back on return
+    // the control whose settings were opened: it gets the remote focus back on return
     var lastOpened by rememberSaveable { mutableStateOf(-1) }
     // leaving Configure mode (or this page) stops a pending MIDI-learn
     LaunchedEffect(isConfigurable) { if (!isConfigurable && learningIndex != null) onCancelLearning() }
     DisposableEffect(Unit) { onDispose { onCancelLearning() } }
 
     ScreenHint(
-        if (isConfigurable) "Configure: OK on a knob opens its settings \u00B7 hold OK (or long-press) learns its CC from a controller"
-        else "OK on a knob: start/stop turning it \u00B7 arrows turn it (hold = faster) \u00B7 CH+/CH\u2212: next/previous page"
+        if (isConfigurable) "Configure: OK opens a control's settings \u00B7 hold OK (or long-press) learns its CC"
+        else "Move to a control: this line says how to use it \u00B7 CH+/CH\u2212: next/previous page"
     )
 
     Column(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp)) {
@@ -131,8 +142,8 @@ fun KnobsScreen(
             Button(
                 onClick = { isConfigurable = !isConfigurable },
                 modifier = Modifier.focusOutline().hint(
-                    if (isConfigurable) "Done: back to playing the knobs."
-                    else "Configure: map knobs to controller CCs and set what they send."
+                    if (isConfigurable) "Done: back to playing the controls."
+                    else "Configure: choose each control's type, map it to a controller CC and set what it sends."
                 ),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = if (isConfigurable) MidiOrange else MaterialTheme.colorScheme.primary
@@ -146,8 +157,8 @@ fun KnobsScreen(
         }
 
         BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
-            val fit = KnobGrid.fit(
-                count = knobSettings.size,
+            val fit = ControlGrid.fit(
+                count = controls.size,
                 width = maxWidth.value,
                 height = maxHeight.value,
                 label = LABEL_HEIGHT.value,
@@ -163,21 +174,22 @@ fun KnobsScreen(
                 verticalArrangement = Arrangement.spacedBy(GRID_SPACING, if (fit.fits) Alignment.CenterVertically else Alignment.Top),
                 horizontalArrangement = Arrangement.spacedBy(GRID_SPACING)
             ) {
-                items(knobSettings.size) { index ->
-                    KnobTile(
+                // content type: a cell only reuses a control of the same type when the page changes
+                items(controls.size, contentType = { controls[it].type }) { index ->
+                    ControlTile(
                         index = index,
                         page = pageIndex,
-                        setting = knobSettings[index],
-                        value = knobValues.getOrElse(index) { 0 },
+                        setting = controls[index],
+                        value = controlValues.getOrElse(index) { 0 },
                         knobSize = knobSize,
                         isConfigurable = isConfigurable,
                         learning = learningIndex == index,
                         bridgeActive = bridgeActive,
                         refocus = index == lastOpened,
-                        onValueChange = { onKnobValueChange(index, it) },
+                        onValueChange = { onControlValueChange(index, it) },
                         onOpenSettings = {
                             lastOpened = index
-                            navController.navigate("knob-settings/$pageIndex/$index")
+                            navController.navigate("control-settings/$pageIndex/$index")
                         },
                         onStartLearning = { onStartLearning(index) },
                         onCancelLearning = onCancelLearning
@@ -188,12 +200,24 @@ fun KnobsScreen(
     }
 }
 
+private fun isOk(e: KeyEvent) = e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter
+
+/** What OK and the arrows do on a control in play mode, for the hint line. */
+private fun playHint(type: ControlType) = when (type) {
+    ControlType.KNOB -> "Knob: OK starts/stops turning it, arrows turn it (hold = faster)."
+    ControlType.SLIDER -> "Slider: OK starts/stops moving it, arrows move it (hold = faster)."
+    ControlType.TOGGLE -> "Switch: OK flips it on/off."
+    ControlType.BUTTON -> "Button: OK presses it (held OK holds it)."
+    ControlType.SELECT -> "Select box: OK opens its choices."
+    ControlType.LIST -> "Select list: OK starts/stops choosing, up/down chooses."
+}
+
 @OptIn(ExperimentalFoundationApi::class) // BringIntoViewRequester
 @Composable
-private fun KnobTile(
+private fun ControlTile(
     index: Int,
     page: Int,
-    setting: KnobSettings,
+    setting: ControlSettings,
     value: Int,
     knobSize: Dp,
     isConfigurable: Boolean,
@@ -205,32 +229,52 @@ private fun KnobTile(
     onStartLearning: () -> Unit,
     onCancelLearning: () -> Unit
 ) {
-    // scroll the whole tile (knob + name + mapping) into view when the knob gets focus, not just the knob
+    // scroll the whole tile (control + name + mapping) into view when it gets focus, not just the control
     val tileInView = remember { BringIntoViewRequester() }
+    val type = setting.type
     Column(
         modifier = Modifier.bringIntoViewRequester(tileInView).padding(vertical = RING_ROOM), // the grid clips: keep the ring inside the cell
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        // Remote control: focus a knob with the arrows, OK = start/stop editing (arrows then turn it,
-        // hold for bigger steps); in Configure mode OK opens the knob settings, holding OK starts MIDI-learn.
+        // Remote control: focus a control with the arrows; what OK does depends on the type (see playHint).
+        // In Configure mode OK opens the settings and holding OK starts MIDI-learn, for every type.
         var focused by remember { mutableStateOf(false) }
-        // per page: after a page flip the arrows must not turn the knob that took this tile's place
-        var editing by remember(page) { mutableStateOf(false) }
-        var longPressed by remember(page) { mutableStateOf(false) } // OK held: don't also open the settings
+        // per page: after a page flip nothing carries over to the control that took this tile's place
+        var editing by remember(page) { mutableStateOf(false) }     // knob / slider / list: arrows change it
+        var longPressed by remember(page) { mutableStateOf(false) } // OK held in Configure mode: don't also open settings
+        var okDown by remember(page) { mutableStateOf(false) }      // select: open on key up, after a key down here
+        var picking by remember(page) { mutableStateOf(false) }     // select: the choices dialog is open
         val focusRequester = remember { FocusRequester() }
         LaunchedEffect(Unit) { if (refocus) focusRequester.requestFocus() }
         fun toggleLearning() = if (learning) onCancelLearning() else onStartLearning()
         LaunchedEffect(focused) { if (focused) tileInView.bringIntoView() }
+        val range = ControlMapping.stateRange(setting)
+        val labels = setting.options.map { it.label }
+        val shape = if (type == ControlType.KNOB || type == ControlType.BUTTON) CircleShape else ControlShape
+
+        // every face is centred in the same square, so names line up across a row; the focus ring hugs the face
+        Box(Modifier.size(knobSize), contentAlignment = Alignment.Center) {
         Box(
             modifier = Modifier
                 .focusRequester(focusRequester)
+                // before focusable(): onFocusChanged only sees the focus targets after it
+                .hint(
+                    when {
+                        isConfigurable -> "${type.label} ${index + 1}: OK opens its settings, hold OK learns its CC."
+                        else -> playHint(type)
+                    }
+                )
                 .onFocusChanged {
                     focused = it.isFocused
-                    if (!it.isFocused) editing = false
+                    if (!it.isFocused) {
+                        editing = false
+                        okDown = false
+                        if (type == ControlType.BUTTON && value != 0 && !isConfigurable) onValueChange(0) // don't leave it held
+                    }
                 }
                 .onKeyEvent { e ->
-                    val ok = e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter
+                    val ok = isOk(e)
                     if (isConfigurable && ok) {
                         // Configure mode: short OK = settings, hold OK = MIDI-learn (decided on key up / first repeat)
                         when {
@@ -245,30 +289,49 @@ private fun KnobTile(
                         if (e.type == KeyEventType.KeyDown) onCancelLearning()
                         return@onKeyEvent true
                     }
-                    if (e.type != KeyEventType.KeyDown) return@onKeyEvent false
-                    // ~128 steps over the knob's range (a 0..16383 knob would otherwise take forever)
-                    val unit = maxOf(1, kotlin.math.abs(setting.maxValue - setting.minValue) / 127)
-                    val step = unit * if (e.nativeKeyEvent.repeatCount > 8) 5 else 1
-                    fun turn(delta: Int) = onValueChange(
-                        (value + delta * step).coerceIn(
-                            minOf(setting.minValue, setting.maxValue), maxOf(setting.minValue, setting.maxValue)
-                        )
-                    )
-                    when (e.key) {
-                        Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
-                            if (e.nativeKeyEvent.repeatCount == 0) editing = !editing
+                    if (isConfigurable) return@onKeyEvent false
+                    val down = e.type == KeyEventType.KeyDown
+                    val first = down && e.nativeKeyEvent.repeatCount == 0
+                    when (type) {
+                        ControlType.TOGGLE -> if (ok) { if (first) onValueChange(if (value != 0) 0 else 1); true } else false
+                        ControlType.BUTTON -> if (ok) {
+                            if (first) onValueChange(1) else if (e.type == KeyEventType.KeyUp) onValueChange(0)
                             true
+                        } else false
+                        ControlType.SELECT -> if (ok) {
+                            if (first) okDown = true
+                            else if (e.type == KeyEventType.KeyUp && okDown) { okDown = false; picking = true }
+                            true
+                        } else false
+                        ControlType.KNOB, ControlType.SLIDER, ControlType.LIST -> {
+                            if (!down) return@onKeyEvent false
+                            // knob / slider: ~128 steps over the range (a 0..16383 knob would otherwise take forever);
+                            // list: one option per press
+                            val step = if (type == ControlType.LIST) 1
+                            else maxOf(1, kotlin.math.abs(setting.maxValue - setting.minValue) / 127) *
+                                if (e.nativeKeyEvent.repeatCount > 8) 5 else 1
+                            fun change(delta: Int) = onValueChange((value + delta * step).coerceIn(range))
+                            // a list runs top to bottom: down = next option
+                            val up = if (type == ControlType.LIST) -1 else 1
+                            when (e.key) {
+                                Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
+                                    if (first) editing = !editing
+                                    true
+                                }
+                                Key.DirectionLeft -> if (editing) { change(-1); true } else false
+                                Key.DirectionRight -> if (editing) { change(1); true } else false
+                                Key.DirectionDown -> if (editing) { change(-up); true } else false
+                                Key.DirectionUp -> if (editing) { change(up); true } else false
+                                Key.Back, Key.Escape -> if (editing) { editing = false; true } else false
+                                else -> false
+                            }
                         }
-                        Key.DirectionLeft, Key.DirectionDown -> if (editing) { turn(-1); true } else false
-                        Key.DirectionRight, Key.DirectionUp -> if (editing) { turn(1); true } else false
-                        Key.Back, Key.Escape -> if (editing) { editing = false; true } else false
-                        else -> false
                     }
                 }
                 .focusable()
                 .focusRing(
                     visible = editing || focused || learning,
-                    shape = CircleShape,
+                    shape = shape,
                     color = if (editing || learning) EditOutlineColor else FocusOutlineColor,
                     width = if (editing || learning) 5.dp else 3.dp,
                     gap = 2.dp // outside: the arc stroke reaches past the bounds, and a dark knob would hide an inner ring
@@ -283,17 +346,77 @@ private fun KnobTile(
                 }
         ) {
             val circleColor = Color(setting.color)
-            val colorIndex = KnobColors.palette1.indexOf(circleColor)
-            val arcColor = if (colorIndex != -1) KnobColors.palette2.getOrElse(colorIndex) { circleColor } else circleColor
-            RotaryKnob(
-                value = value,
-                onValueChange = onValueChange,
-                modifier = Modifier.size(knobSize),
-                min = setting.minValue,
-                max = setting.maxValue,
-                offset = setting.offset,
-                circleColor = circleColor,
-                arcColor = arcColor
+            val arcColor = KnobColors.accentFor(circleColor)
+            val face = Modifier.size(knobSize)
+            // a switch and a select box are wider than tall: a square would leave an empty frame around them
+            val wide = { ratio: Float -> Modifier.width(knobSize).height(knobSize * ratio) }
+            val play = !isConfigurable
+            when (type) {
+                ControlType.KNOB -> RotaryKnob(
+                    value = value,
+                    onValueChange = onValueChange,
+                    modifier = face,
+                    min = setting.minValue,
+                    max = setting.maxValue,
+                    offset = setting.offset,
+                    color = circleColor,
+                    accent = arcColor
+                )
+                ControlType.SLIDER -> VerticalSlider(
+                    value = value,
+                    onValueChange = onValueChange,
+                    modifier = face,
+                    min = setting.minValue,
+                    max = setting.maxValue,
+                    offset = setting.offset,
+                    color = circleColor,
+                    accent = arcColor,
+                    enabled = play
+                )
+                ControlType.TOGGLE -> ToggleFace(
+                    on = value != 0,
+                    onToggle = { onValueChange(if (value != 0) 0 else 1) },
+                    modifier = wide(0.62f),
+                    color = circleColor,
+                    accent = arcColor,
+                    enabled = play
+                )
+                ControlType.BUTTON -> ButtonFace(
+                    pressed = value != 0,
+                    onPress = { onValueChange(1) },
+                    onRelease = { onValueChange(0) },
+                    modifier = face,
+                    color = circleColor,
+                    accent = arcColor,
+                    enabled = play
+                )
+                ControlType.SELECT -> SelectFace(
+                    label = labels.getOrNull(value) ?: "\u2014",
+                    onOpen = { picking = true },
+                    modifier = wide(0.46f),
+                    color = circleColor,
+                    accent = arcColor,
+                    enabled = play
+                )
+                ControlType.LIST -> ListFace(
+                    labels = labels,
+                    selected = value,
+                    onSelect = onValueChange,
+                    modifier = face,
+                    color = circleColor,
+                    accent = arcColor,
+                    enabled = play
+                )
+            }
+        }
+        }
+        if (picking) {
+            PickerDialog(
+                title = setting.name,
+                names = labels,
+                onPick = { picking = false; onValueChange(it) },
+                onDismiss = { picking = false },
+                selected = value
             )
         }
         Text(
@@ -303,16 +426,16 @@ private fun KnobTile(
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center
         )
-        // what this knob listens to and what it sends, at a glance (a fixed line, so the layout doesn't jump)
+        // what this control listens to and what it sends, at a glance (a fixed line, so the layout doesn't jump)
         val channel = setting.channel?.let { " \u00B7 ch $it" } ?: ""
         Text(
             text = when {
                 learning && !bridgeActive -> "Connect first\u2026"
                 learning -> "Move a control\u2026"
                 !isConfigurable -> ""
-                setting.cc == null -> "not mapped"
+                setting.cc == null -> if (setting.sysex.isNotBlank()) "SysEx" else "not mapped"
                 setting.sysex.isNotBlank() -> "CC ${setting.cc}$channel \u2192 SysEx"
-                else -> "CC ${setting.cc}$channel \u2192 thru"
+                else -> "CC ${setting.cc}$channel \u2192 passed on"
             },
             style = MaterialTheme.typography.labelSmall,
             maxLines = 1,
@@ -320,7 +443,7 @@ private fun KnobTile(
             modifier = Modifier.height(14.dp),
             color = when {
                 learning -> MidiOrange
-                setting.cc == null -> MaterialTheme.colorScheme.outline
+                setting.cc == null && setting.sysex.isBlank() -> MaterialTheme.colorScheme.outline
                 else -> MaterialTheme.colorScheme.primary
             }
         )

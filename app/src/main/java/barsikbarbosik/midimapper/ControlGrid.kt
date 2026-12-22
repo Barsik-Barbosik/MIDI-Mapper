@@ -7,7 +7,7 @@ import kotlin.math.floor
  * Lays out a page of knobs so the whole page fits the available area without scrolling (pure: dp in, dp out).
  * Every column count is tried; the one giving the biggest knob wins.
  */
-object KnobGrid {
+object ControlGrid {
     /** [fits] false: even the best layout would make knobs smaller than the minimum; scroll instead. */
     data class Fit(val columns: Int, val rows: Int, val knob: Float, val fits: Boolean)
 

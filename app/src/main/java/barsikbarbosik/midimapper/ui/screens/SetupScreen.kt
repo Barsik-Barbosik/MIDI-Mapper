@@ -1,5 +1,6 @@
 package barsikbarbosik.midimapper.ui.screens
 
+import androidx.compose.material.icons.filled.Dashboard
 import android.content.ActivityNotFoundException
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -82,8 +83,8 @@ fun SetupScreen(
     onExportConfig: suspend (Uri) -> String,
     onImportConfig: suspend (Uri) -> String,
     onExportToUsb: suspend () -> String,
-    resendKnobs: Boolean,
-    onResendKnobsChange: (Boolean) -> Unit,
+    resendControls: Boolean,
+    onResendControlsChange: (Boolean) -> Unit,
     onResendPreludeChange: (String) -> Unit,
     usbConfigFiles: suspend () -> List<java.io.File>,
     onImportFromUsb: suspend (java.io.File) -> String,
@@ -127,7 +128,7 @@ fun SetupScreen(
         }
     }
 
-    ScreenHint("A config holds the knob pages and the chosen devices. Save keeps changes after a restart.")
+    ScreenHint("A config holds the control pages and the chosen devices. Save keeps changes after a restart.")
 
     val configCard = @Composable { modifier: Modifier ->
         Section("Configuration", modifier) {
@@ -140,7 +141,7 @@ fun SetupScreen(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
                     onClick = { onSaveConfig(); notify("Saved \"${midiConfig.configName}\"") },
-                    modifier = Modifier.weight(1f).focusOutline().hint("Writes this config, its pages and knob settings to the device."),
+                    modifier = Modifier.weight(1f).focusOutline().hint("Writes this config, its pages and control settings to the device."),
                     contentPadding = PaddingValues(horizontal = 12.dp)
                 ) {
                     Icon(Icons.Filled.Save, contentDescription = null)
@@ -185,22 +186,22 @@ fun SetupScreen(
     val startupCard = @Composable { modifier: Modifier ->
         Section("When a device connects", modifier) {
             SwitchRow(
-                checked = resendKnobs,
-                onCheckedChange = onResendKnobsChange,
+                checked = resendControls,
+                onCheckedChange = onResendControlsChange,
                 modifier = Modifier.hint(
-                    "Knob positions are kept between restarts. On: every knob with a SysEx sends its value to a " +
-                        "target when it connects (e.g. after a replug), so the device matches the knobs."
+                    "Control values are kept between restarts. On: every control with a SysEx (except buttons) sends its value to a " +
+                        "target when it connects (e.g. after a replug), so the device matches the controls."
                 )
             ) {
-                Text("Send knob values")
+                Text("Send control values")
             }
-            if (resendKnobs) {
+            if (resendControls) {
                 DialogTextField(
-                    label = "SysEx sent first (optional)",
+                    label = "SysEx sent before the values (optional)",
                     value = midiConfig.resendPrelude,
                     onValueChange = onResendPreludeChange,
                     modifier = Modifier.fillMaxWidth().hint(
-                        "Sent once before the knob values, e.g. a Zoom's editor mode: F0 52 00 <id> 50 F7"
+                        "Sent once before the control values, e.g. a Zoom's editor mode: F0 52 00 <id> 50 F7"
                     )
                 )
                 SysexParser.check(midiConfig.resendPrelude, 0, requireValue = false)?.let {
@@ -212,7 +213,7 @@ fun SetupScreen(
 
     val version = @Composable {
         Text(
-            "MIDI-Mapper ${BuildConfig.VERSION_NAME}",
+            "MIDI Mapper ${BuildConfig.VERSION_NAME}",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -307,9 +308,10 @@ fun SetupScreen(
         val page = midiConfig.pages.getOrNull(index)
         ConfirmDialog(
             title = "Delete page?",
-            text = "\"${page?.name}\" and the settings of its ${page?.knobSettings?.size ?: 0} knobs will be removed " +
+            text = "\"${page?.name}\" and the settings of its ${page?.controls?.size ?: 0} controls will be removed " +
                 "from this config (on disk after Save).",
             confirmText = "Delete",
+            confirmIcon = Icons.Filled.Delete,
             onConfirm = { refocusAfterDelete = true; onDeletePage(index); deletingPage = null },
             onDismiss = { deletingPage = null }
         )
@@ -319,6 +321,7 @@ fun SetupScreen(
             title = "Delete config?",
             text = "The saved config \"$name\" will be deleted. This can't be undone.",
             confirmText = "Delete",
+            confirmIcon = Icons.Filled.Delete,
             onConfirm = {
                 notify(if (onDeleteConfig(name)) "Deleted \"$name\"" else "Could not delete \"$name\"")
                 deletingConfig = null
@@ -354,15 +357,17 @@ private fun ColumnScope.PagesList(
             ) {
                 OutlinedButton(
                     onClick = { onOpenPage(index) },
-                    modifier = Modifier.weight(1f).focusOutline().hint("Opens the page's knobs."),
+                    modifier = Modifier.weight(1f).focusOutline().hint("Opens the page's controls."),
                     contentPadding = PaddingValues(horizontal = 12.dp)
                 ) {
+                    Icon(Icons.Filled.Dashboard, contentDescription = null)
+                    Spacer(Modifier.size(ButtonDefaults.IconSpacing))
                     Text(
                         "${index + 1}. ${page.name}", maxLines = 1, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
                     Text(
-                        "${page.knobSettings.count { it.cc != null }}/${page.knobSettings.size} mapped",
+                        "${page.controls.count { it.cc != null }}/${page.controls.size} mapped",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -389,7 +394,7 @@ private fun ColumnScope.PagesList(
     }
     Button(
         onClick = onAddPage,
-        modifier = Modifier.focusRequester(addPageFocus).focusOutline().hint("Adds a page of 20 knobs at the end.")
+        modifier = Modifier.focusRequester(addPageFocus).focusOutline().hint("Adds a page of 20 controls at the end.")
     ) {
         Icon(Icons.Filled.NoteAdd, contentDescription = null)
         Spacer(Modifier.size(ButtonDefaults.IconSpacing))

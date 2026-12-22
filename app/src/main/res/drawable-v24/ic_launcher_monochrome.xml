@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Monochrome layer of the app icon (themed icons, Android 13+): only alpha counts, so the socket is an
+     outline with pins instead of a dark face. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:pathData="M39.25,79.55A29.5,29.5 0,1 1,68.75,79.55"
+        android:strokeWidth="5"
+        android:strokeColor="#59FFFFFF"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M39.25,79.55A29.5,29.5 0,1 1,79.55,39.25"
+        android:strokeWidth="5"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M32.5,54a21.5,21.5 0,1 0,43,0a21.5,21.5 0,1 0,-43,0Z"
+        android:strokeWidth="3"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M57.2,64.39a2.8,2.8 0,1 0,5.6,0a2.8,2.8 0,1 0,-5.6,0ZM48.09,65.59a2.8,2.8 0,1 0,5.6,0a2.8,2.8 0,1 0,-5.6,0ZM40.81,60a2.8,2.8 0,1 0,5.6,0a2.8,2.8 0,1 0,-5.6,0ZM39.61,50.89a2.8,2.8 0,1 0,5.6,0a2.8,2.8 0,1 0,-5.6,0ZM45.2,43.61a2.8,2.8 0,1 0,5.6,0a2.8,2.8 0,1 0,-5.6,0Z" />
+    <path
+        android:pathData="M66.47,46.8L70.97,44.2"
+        android:strokeWidth="5.2"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="butt" />
+</vector>

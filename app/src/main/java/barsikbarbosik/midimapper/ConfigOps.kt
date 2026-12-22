@@ -19,14 +19,14 @@ object PageOps {
     private fun perPage(config: MidiConfig, values: List<Int>): List<List<Int>> {
         var start = 0
         return config.pages.map { page ->
-            List(page.knobSettings.size) { values.getOrElse(start + it) { 0 } }.also { start += page.knobSettings.size }
+            List(page.controls.size) { values.getOrElse(start + it) { 0 } }.also { start += page.controls.size }
         }
     }
 
-    fun add(state: PagedState, page: KnobPage): PagedState =
+    fun add(state: PagedState, page: ControlPage): PagedState =
         PagedState(
             state.config.copy(pages = state.config.pages + page),
-            perPage(state.config, state.values).flatten() + List(page.knobSettings.size) { 0 }
+            perPage(state.config, state.values).flatten() + List(page.controls.size) { 0 }
         )
 
     /** Moves page [from] to position [to]; null if either index is out of range. */
@@ -74,15 +74,15 @@ object ConfigFiles {
         val config = try {
             // every MidiConfig field has a default, so any JSON object would decode: require the pages
             val root = json.parseToJsonElement(text)
-            if (root !is JsonObject || root["pages"] !is JsonArray) return Parsed.Bad("Not a MIDI-Mapper config")
+            if (root !is JsonObject || root["pages"] !is JsonArray) return Parsed.Bad("Not a MIDI Mapper config")
             json.decodeFromJsonElement(MidiConfig.serializer(), root)
         } catch (e: SerializationException) {
-            return Parsed.Bad("Not a MIDI-Mapper config (${e.message?.lineSequence()?.firstOrNull()?.take(80)})")
+            return Parsed.Bad("Not a MIDI Mapper config (${e.message?.lineSequence()?.firstOrNull()?.take(80)})")
         } catch (e: IllegalArgumentException) {
-            return Parsed.Bad("Not a MIDI-Mapper config")
+            return Parsed.Bad("Not a MIDI Mapper config")
         }
         if (config.pages.isEmpty()) return Parsed.Bad("The config has no pages")
-        if (config.pages.any { it.knobSettings.isEmpty() }) return Parsed.Bad("A page in the config has no knobs")
+        if (config.pages.any { it.controls.isEmpty() }) return Parsed.Bad("A page in the config has no controls")
         return Parsed.Ok(config.copy(configName = config.configName.trim().ifEmpty { "Imported" }))
     }
 
@@ -103,7 +103,7 @@ object ConfigFiles {
 }
 
 /** Knob positions kept between runs (prefs), as "12,0,127,…" in the flat knob order. */
-object KnobValues {
+object ControlValues {
     fun encode(values: List<Int>): String = values.joinToString(",")
 
     /** [text] as exactly [count] values: missing or unreadable ones are 0, extra ones are dropped. */

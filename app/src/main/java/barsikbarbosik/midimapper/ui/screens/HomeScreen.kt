@@ -1,5 +1,6 @@
 package barsikbarbosik.midimapper.ui.screens
 
+import androidx.compose.foundation.background
 import android.content.Intent
 import android.media.midi.MidiDeviceInfo
 import android.net.Uri
@@ -168,7 +169,7 @@ private fun BridgeControls(
     val lockedHint = if (isConnected) " Disconnect first to change it." else ""
 
     PickerButton(
-        title = "Source: listen to",
+        title = "Listen to (source)",
         buttonText = "From: " + pickText(selectedSourceName),
         items = pickItems,
         onPick = { index, _ -> onSelectSource(pickName(index)) },
@@ -176,18 +177,20 @@ private fun BridgeControls(
             "Source: the device(s) whose MIDI is read (e.g. your controller). \"Any\" = every USB/Bluetooth MIDI device.$lockedHint"
         ),
         icon = Icons.AutoMirrored.Filled.Login,
-        enabled = !isConnected
+        enabled = !isConnected,
+        containerColor = Color.White
     )
     PickerButton(
-        title = "Target: send to",
+        title = "Send to (target)",
         buttonText = "To: " + pickText(selectedTargetName),
         items = pickItems,
         onPick = { index, _ -> onSelectTarget(pickName(index)) },
         modifier = Modifier.fillMaxWidth().hint(
-            "Target: the device(s) that receive the MIDI and the knobs' SysEx (e.g. an effects pedal).$lockedHint"
+            "Target: the device(s) that receive the MIDI and the controls' SysEx (e.g. an effects pedal).$lockedHint"
         ),
         icon = Icons.AutoMirrored.Filled.Logout,
-        enabled = !isConnected
+        enabled = !isConnected,
+        containerColor = Color.White
     )
 
     // One button that switches between Connect and Disconnect: two separate buttons would drop the remote's
@@ -215,7 +218,7 @@ private fun BridgeControls(
         onCheckedChange = onReverseRoutingChange,
         modifier = Modifier.hint("Reverse routing: also pass the target's own messages back to the source(s), unchanged.")
     ) {
-        Text("Reverse routing (target \u2192 source)")
+        Text("Also pass target \u2192 source")
     }
 
     SwitchRow(
@@ -238,8 +241,11 @@ private fun BridgeControls(
             )
             Spacer(Modifier.size(6.dp))
             Text(
-                "Ready: ${routeLabel(midiConfig.selectedSourceDeviceName, midiConfig.selectedTargetDeviceName)}" +
-                    " \u00B7 \"${midiConfig.configName}\"",
+                "Auto-connects: " +
+                    (if (midiConfig.selectedSourceDeviceName == null && midiConfig.selectedTargetDeviceName == null)
+                        "hub, every device \u2194 every other"
+                    else routeLabel(midiConfig.selectedSourceDeviceName, midiConfig.selectedTargetDeviceName)) +
+                    " \u00B7 config \"${midiConfig.configName}\"",
                 style = MaterialTheme.typography.bodySmall,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
@@ -304,6 +310,7 @@ private fun MidiMonitor(
 ) {
     Column(
         modifier
+            .background(MaterialTheme.colorScheme.surfaceContainerLow, MaterialTheme.shapes.medium)
             .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.medium)
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)

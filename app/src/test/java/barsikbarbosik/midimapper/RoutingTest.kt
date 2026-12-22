@@ -162,42 +162,42 @@ class RoutingTest {
     // ---- knob mapping ----
 
     private fun knob(min: Int = 0, max: Int = 127, cc: Int? = 74, channel: Int? = null, scale: Boolean = false) =
-        KnobSettings(name = "k", minValue = min, maxValue = max, sysex = "", cc = cc, channel = channel, scale = scale)
+        ControlSettings(name = "k", minValue = min, maxValue = max, sysex = "", cc = cc, channel = channel, scale = scale)
 
     @Test fun ccMatchesOnAnyChannelByDefault() {
-        assertTrue(KnobMapping.matches(knob(), cc = 74, channel = 1))
-        assertTrue(KnobMapping.matches(knob(), cc = 74, channel = 16))
-        assertFalse(KnobMapping.matches(knob(), cc = 75, channel = 1))
-        assertFalse(KnobMapping.matches(knob(cc = null), cc = 74, channel = 1))
+        assertTrue(ControlMapping.matches(knob(), cc = 74, channel = 1))
+        assertTrue(ControlMapping.matches(knob(), cc = 74, channel = 16))
+        assertFalse(ControlMapping.matches(knob(), cc = 75, channel = 1))
+        assertFalse(ControlMapping.matches(knob(cc = null), cc = 74, channel = 1))
     }
 
     @Test fun ccMatchesOnlyItsChannelWhenSet() {
-        assertTrue(KnobMapping.matches(knob(channel = 2), cc = 74, channel = 2))
-        assertFalse(KnobMapping.matches(knob(channel = 2), cc = 74, channel = 1))
+        assertTrue(ControlMapping.matches(knob(channel = 2), cc = 74, channel = 2))
+        assertFalse(ControlMapping.matches(knob(channel = 2), cc = 74, channel = 1))
     }
 
     @Test fun withoutScalingTheValueIsUnchanged() =
-        assertEquals(100, KnobMapping.knobValue(knob(max = 30), 100))
+        assertEquals(100, ControlMapping.knobValue(knob(max = 30), 100))
 
     @Test fun scalingCoversTheWholeRange() {
         val k = knob(min = 0, max = 30, scale = true)
-        assertEquals(0, KnobMapping.knobValue(k, 0))
-        assertEquals(15, KnobMapping.knobValue(k, 64))
-        assertEquals(30, KnobMapping.knobValue(k, 127))
+        assertEquals(0, ControlMapping.knobValue(k, 0))
+        assertEquals(15, ControlMapping.knobValue(k, 64))
+        assertEquals(30, ControlMapping.knobValue(k, 127))
     }
 
     @Test fun scalingToAWideRange() =
-        assertEquals(16383, KnobMapping.knobValue(knob(max = 16383, scale = true), 127))
+        assertEquals(16383, ControlMapping.knobValue(knob(max = 16383, scale = true), 127))
 
     @Test fun scalingAnInvertedKnob() {
         val k = knob(min = 127, max = 0, scale = true)
-        assertEquals(127, KnobMapping.knobValue(k, 0))
-        assertEquals(0, KnobMapping.knobValue(k, 127))
+        assertEquals(127, ControlMapping.knobValue(k, 0))
+        assertEquals(0, ControlMapping.knobValue(k, 127))
     }
 
     @Test fun clampWorksBothWays() {
-        assertEquals(30, KnobMapping.clamp(knob(min = 0, max = 30), 100))
-        assertEquals(30, KnobMapping.clamp(knob(min = 30, max = 0), 100)) // inverted: no exception
-        assertEquals(0, KnobMapping.clamp(knob(min = 30, max = 0), -5))
+        assertEquals(30, ControlMapping.clamp(knob(min = 0, max = 30), 100))
+        assertEquals(30, ControlMapping.clamp(knob(min = 30, max = 0), 100)) // inverted: no exception
+        assertEquals(0, ControlMapping.clamp(knob(min = 30, max = 0), -5))
     }
 }

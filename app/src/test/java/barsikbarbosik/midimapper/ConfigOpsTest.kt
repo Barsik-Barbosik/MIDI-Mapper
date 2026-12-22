@@ -7,7 +7,7 @@ import org.junit.Test
 
 class ConfigOpsTest {
     private fun page(name: String, knobs: Int) =
-        KnobPage(name, List(knobs) { KnobSettings(name = "$name$it", minValue = 0, maxValue = 127, sysex = "") })
+        ControlPage(name, List(knobs) { ControlSettings(name = "$name$it", minValue = 0, maxValue = 127, sysex = "") })
 
     /** Pages A (2 knobs), B (3 knobs), C (1 knob); each knob's value names its page and position. */
     private val state = PagedState(
@@ -88,17 +88,17 @@ class ConfigOpsTest {
     @Test fun exportReadsBackTheSame() {
         val config = state.config.copy(
             selectedSourceDeviceName = "Casio",
-            pages = listOf(KnobPage("P", listOf(KnobSettings("k", 0, 16383, "F0 vl vh F7", cc = 7, channel = 2, scale = true))))
+            pages = listOf(ControlPage("P", listOf(ControlSettings("k", 0, 16383, "F0 vl vh F7", cc = 7, channel = 2, scale = true))))
         )
         assertEquals(config, ok(ConfigFiles.parse(ConfigFiles.toJson(config))))
     }
 
     @Test fun unknownFieldsFromANewerVersionAreIgnored() {
         val json = """{"configName":"New","futureField":1,"pages":[{"name":"P","extra":true,
-            "knobSettings":[{"name":"k","minValue":0,"maxValue":127,"sysex":"","newKnobField":"x"}]}]}"""
+            "controls":[{"name":"k","minValue":0,"maxValue":127,"sysex":"","newKnobField":"x"}]}]}"""
         val c = ok(ConfigFiles.parse(json))
         assertEquals("New", c.configName)
-        assertEquals("k", c.pages[0].knobSettings[0].name)
+        assertEquals("k", c.pages[0].controls[0].name)
     }
 
     @Test fun badFilesAreRejectedWithAReason() {
@@ -107,13 +107,13 @@ class ConfigOpsTest {
         bad(ConfigFiles.parse("[1,2]"))
         bad(ConfigFiles.parse("{}"))                                   // any object would decode: pages required
         bad(ConfigFiles.parse("""{"configName":"x","pages":[]}"""))
-        bad(ConfigFiles.parse("""{"pages":[{"name":"P","knobSettings":[]}]}"""))
-        bad(ConfigFiles.parse("""{"pages":[{"name":"P"}]}"""))          // knobSettings missing
+        bad(ConfigFiles.parse("""{"pages":[{"name":"P","controls":[]}]}"""))
+        bad(ConfigFiles.parse("""{"pages":[{"name":"P"}]}"""))          // controls missing
         bad(ConfigFiles.parse("""{"pages":"oops"}"""))
     }
 
     @Test fun blankNameBecomesImported() =
-        assertEquals("Imported", ok(ConfigFiles.parse("""{"configName":"  ","pages":[{"name":"P","knobSettings":
+        assertEquals("Imported", ok(ConfigFiles.parse("""{"configName":"  ","pages":[{"name":"P","controls":
             [{"name":"k","minValue":0,"maxValue":127,"sysex":""}]}]}""")).configName)
 
     @Test fun uniqueNameNeverOverwrites() {
@@ -127,15 +127,15 @@ class ConfigOpsTest {
 
     @Test fun knobValuesRoundTrip() {
         val v = listOf(0, 127, 16383, -5)
-        assertEquals(v, KnobValues.decode(KnobValues.encode(v), 4))
+        assertEquals(v, ControlValues.decode(ControlValues.encode(v), 4))
     }
 
     @Test fun knobValuesFitTheCurrentKnobCount() {
-        assertEquals(listOf(1, 2, 0, 0), KnobValues.decode("1,2", 4))      // a page was added
-        assertEquals(listOf(1, 2), KnobValues.decode("1,2,3", 2))          // a page was deleted
-        assertEquals(listOf(0, 0), KnobValues.decode(null, 2))             // never saved
-        assertEquals(listOf(7, 0, 9), KnobValues.decode("7,x,9", 3))       // damaged entry
-        assertEquals(emptyList<Int>(), KnobValues.decode("", 0))
+        assertEquals(listOf(1, 2, 0, 0), ControlValues.decode("1,2", 4))      // a page was added
+        assertEquals(listOf(1, 2), ControlValues.decode("1,2,3", 2))          // a page was deleted
+        assertEquals(listOf(0, 0), ControlValues.decode(null, 2))             // never saved
+        assertEquals(listOf(7, 0, 9), ControlValues.decode("7,x,9", 3))       // damaged entry
+        assertEquals(emptyList<Int>(), ControlValues.decode("", 0))
     }
 
     @Test fun resendPreludeSurvivesExportAndImport() {
@@ -145,7 +145,7 @@ class ConfigOpsTest {
     }
 
     @Test fun configWithoutPreludeStillImports() {
-        val old = """{"configName":"Old","pages":[{"name":"P","knobSettings":[{"name":"k","minValue":0,"maxValue":127,"sysex":"","offset":0,"color":-1}]}]}"""
+        val old = """{"configName":"Old","pages":[{"name":"P","controls":[{"name":"k","minValue":0,"maxValue":127,"sysex":"","offset":0,"color":-1}]}]}"""
         val config = (ConfigFiles.parse(old) as ConfigFiles.Parsed.Ok).config
         assertEquals("", config.resendPrelude)
     }

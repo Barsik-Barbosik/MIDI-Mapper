@@ -4,8 +4,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
 import androidx.navigation.NavController
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
@@ -13,48 +11,83 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.navArgument
 import barsikbarbosik.midimapper.ui.screens.DevicesScreen
-import barsikbarbosik.midimapper.ui.screens.KnobSettingsScreen
-import barsikbarbosik.midimapper.ui.screens.KnobsScreen
+import barsikbarbosik.midimapper.ui.screens.ControlSettingsScreen
+import barsikbarbosik.midimapper.ui.screens.ControlsScreen
 import barsikbarbosik.midimapper.ui.screens.MainScreen
 import barsikbarbosik.midimapper.ui.screens.SetupScreen
 import kotlinx.serialization.Serializable
 
+/** What a control is on screen and how it turns into a value. [short] names new controls ("Slider 3"). */
 @Serializable
-data class KnobSettings(
+enum class ControlType(val label: String, val short: String) {
+    KNOB("Knob", "Knob"),
+    SLIDER("Slider", "Slider"),
+    TOGGLE("Toggle switch", "Switch"),
+    BUTTON("Button", "Button"),
+    SELECT("Select box", "Select"),
+    LIST("Select list", "List")
+}
+
+/** One choice of a select box / select list: [value] is what its SysEx carries. */
+@Serializable
+data class SelectOption(var label: String, var value: Int)
+
+/**
+ * One on-screen control. Its state (the flat values list in the engine) depends on [type]:
+ * knob / slider: the value (min..max); toggle: 0 = off, 1 = on; button: 1 while pressed;
+ * select box / list: the index of the chosen option. [ControlMapping] turns states into sent values.
+ */
+@Serializable
+data class ControlSettings(
     var name: String,
+    /** Knob / slider: lowest value. Toggle: value sent for off. Button: value sent on release. */
     var minValue: Int,
+    /** Knob / slider: highest value. Toggle: value sent for on. Button: value sent on press. */
     var maxValue: Int,
     var sysex: String,
     var offset: Int = 0,
     var cc: Int? = null,
     /** MIDI channel 1..16 the CC must come on, or null for any channel. */
     var channel: Int? = null,
-    var color: Long = 0xFF808080, // Gray
-    /** true: an incoming CC's 0..127 is scaled onto minValue..maxValue; false: it is clamped to that range. */
-    var scale: Boolean = false
+    var color: Long = 0xFF9E9E9E, // grey (KnobColors.default)
+    /**
+     * Knob / slider: an incoming CC's 0..127 is scaled onto minValue..maxValue (else clamped).
+     * Select: the CC's 0..127 is spread over the options (else the option whose value equals the CC value).
+     */
+    var scale: Boolean = false,
+    var type: ControlType = ControlType.KNOB,
+    /** Toggle: each CC press (value > 0) flips it; false: it follows the CC (64 and up = on). */
+    var flipOnPress: Boolean = false,
+    /** Button: also sends [minValue] when released (else only [maxValue] on press). */
+    var sendOnRelease: Boolean = false,
+    /** Select box / list: the choices, in order. */
+    var options: List<SelectOption> = emptyList()
 )
 
 @Serializable
-data class KnobPage(
+data class ControlPage(
     var name: String,
-    var knobSettings: List<KnobSettings>
+    var controls: List<ControlSettings>
 )
 
-const val KNOBS_PER_PAGE = 20
+const val CONTROLS_PER_PAGE = 20
 
-fun defaultKnobSettings(index: Int, name: String = "Knob ${index + 1}") = KnobSettings(
+/** Choices a new select box / list starts with. */
+fun defaultOptions() = List(3) { SelectOption("Option ${it + 1}", it) }
+
+fun defaultControl(index: Int, name: String = "Knob ${index + 1}") = ControlSettings(
     name = name,
     minValue = 0,
     maxValue = 127,
     sysex = "",
     offset = 0,
     cc = null,
-    color = Color.Gray.toArgb().toLong()
+    color = 0xFF9E9E9E // grey: KnobColors.default (the model has no UI imports)
 )
 
-fun defaultKnobPage(pageNumber: Int) = KnobPage(
-    name = "User Page $pageNumber",
-    knobSettings = List(KNOBS_PER_PAGE) { defaultKnobSettings(it) }
+fun defaultControlPage(pageNumber: Int) = ControlPage(
+    name = "Page $pageNumber",
+    controls = List(CONTROLS_PER_PAGE) { defaultControl(it) }
 )
 
 @Serializable
@@ -62,8 +95,8 @@ data class MidiConfig(
     var configName: String = "Default",
     var selectedSourceDeviceName: String? = null,
     var selectedTargetDeviceName: String? = null,
-    var pages: List<KnobPage> = listOf(defaultKnobPage(1)),
-    /** Fixed SysEx (no value placeholder) sent once to a connecting target before its knob values, e.g. Zoom editor mode. */
+    var pages: List<ControlPage> = listOf(defaultControlPage(1)),
+    /** Fixed SysEx (no value placeholder) sent once to a connecting target before its control values, e.g. Zoom editor mode. */
     var resendPrelude: String = ""
 )
 
@@ -81,9 +114,9 @@ fun AppNavigation(
     modifier: Modifier = Modifier,
     midiViewModel: MidiViewModel,
     navController: NavHostController,
-    /** The knob page shown on the "knobs" screen: flipping pages swaps it there, no navigation (that was slow). */
-    knobPage: Int,
-    onKnobPageChange: (Int) -> Unit
+    /** The knob page shown on the "controls" screen: flipping pages swaps it there, no navigation (that was slow). */
+    controlPage: Int,
+    onControlPageChange: (Int) -> Unit
 ) {
     val autoConnect by midiViewModel.autoConnect.collectAsState()
     val devices by midiViewModel.devices.collectAsState()
@@ -91,12 +124,12 @@ fun AppNavigation(
     val selectedTargetName by midiViewModel.selectedTargetName.collectAsState()
     val midiConfig by midiViewModel.midiConfig.collectAsState()
     val learnedCc by midiViewModel.learnedCc.collectAsState()
-    val knobValues by midiViewModel.knobValues.collectAsState()
+    val controlValues by midiViewModel.controlValues.collectAsState()
     val bridgeStatus by midiViewModel.bridgeStatus.collectAsState()
     val reverseRouting by midiViewModel.reverseRouting.collectAsState()
     val receivedMidiMessages by midiViewModel.receivedMidiMessages.collectAsState()
     val openAtBoot by midiViewModel.openAtBoot.collectAsState()
-    val learningKnob by midiViewModel.learningKnob.collectAsState()
+    val learningControl by midiViewModel.learningControl.collectAsState()
     val deviceFilters by midiViewModel.deviceFilters.collectAsState()
 
     NavHost(navController = navController, startDestination = "main", modifier = modifier) {
@@ -139,8 +172,8 @@ fun AppNavigation(
                 onExportConfig = { midiViewModel.exportConfig(it) },
                 onImportConfig = { midiViewModel.importConfig(it) },
                 onExportToUsb = { midiViewModel.exportToUsb() },
-                resendKnobs = midiViewModel.resendKnobs.collectAsState().value,
-                onResendKnobsChange = { midiViewModel.setResendKnobs(it) },
+                resendControls = midiViewModel.resendControls.collectAsState().value,
+                onResendControlsChange = { midiViewModel.setResendControls(it) },
                 onResendPreludeChange = { midiViewModel.updateResendPrelude(it) },
                 usbConfigFiles = { midiViewModel.usbConfigFiles() },
                 onImportFromUsb = { midiViewModel.importFromUsb(it) },
@@ -149,22 +182,22 @@ fun AppNavigation(
                 onMovePage = { from, to -> midiViewModel.movePage(from, to) },
                 onRenamePage = { index, name -> midiViewModel.renamePage(index, name) },
                 onDeletePage = { midiViewModel.deletePage(it) },
-                onOpenPage = { onKnobPageChange(it); navController.navigate("knobs") }
+                onOpenPage = { onControlPageChange(it); navController.navigate("controls") }
             )
         }
-        composable("knobs") {
-            val pageIndex = knobPage.coerceIn(0, maxOf(0, midiConfig.pages.size - 1))
+        composable("controls") {
+            val pageIndex = controlPage.coerceIn(0, maxOf(0, midiConfig.pages.size - 1))
             val page = midiConfig.pages.getOrNull(pageIndex) ?: return@composable
-            val knobsBefore = midiConfig.pages.take(pageIndex).sumOf { it.knobSettings.size }
-            val pageKnobValues = knobValues.drop(knobsBefore).take(page.knobSettings.size)
-            KnobsScreen(
+            val controlsBefore = midiConfig.pages.take(pageIndex).sumOf { it.controls.size }
+            val pageControlValues = controlValues.drop(controlsBefore).take(page.controls.size)
+            ControlsScreen(
                 pages = midiConfig.pages,
                 pageIndex = pageIndex,
-                onGoToPage = onKnobPageChange,
-                knobValues = pageKnobValues,
-                knobSettings = page.knobSettings,
-                onKnobValueChange = { index, value -> midiViewModel.onKnobValueChange(knobsBefore + index, value) },
-                learningIndex = learningKnob?.takeIf { it.first == pageIndex }?.second,
+                onGoToPage = onControlPageChange,
+                controlValues = pageControlValues,
+                controls = page.controls,
+                onControlValueChange = { index, value -> midiViewModel.onControlValueChange(controlsBefore + index, value) },
+                learningIndex = learningControl?.takeIf { it.first == pageIndex }?.second,
                 bridgeActive = bridgeStatus.active,
                 onStartLearning = { midiViewModel.startLearning(pageIndex, it) },
                 onCancelLearning = { midiViewModel.cancelLearning() },
@@ -172,22 +205,22 @@ fun AppNavigation(
             )
         }
         composable(
-            "knob-settings/{pageIndex}/{knobIndex}",
+            "control-settings/{pageIndex}/{controlIndex}",
             arguments = listOf(
                 navArgument("pageIndex") { type = NavType.IntType },
-                navArgument("knobIndex") { type = NavType.IntType }
+                navArgument("controlIndex") { type = NavType.IntType }
             )
         ) { backStackEntry ->
             val pageIndex = backStackEntry.arguments?.getInt("pageIndex") ?: return@composable
-            val knobIndex = backStackEntry.arguments?.getInt("knobIndex") ?: return@composable
-            KnobSettingsScreen(
+            val controlIndex = backStackEntry.arguments?.getInt("controlIndex") ?: return@composable
+            ControlSettingsScreen(
                 navController = navController,
-                knobIndex = knobIndex,
-                knobSetting = midiConfig.pages.getOrNull(pageIndex)?.knobSettings?.getOrNull(knobIndex)
-                    ?: defaultKnobSettings(0, name = ""),
-                onSave = { newSettings -> midiViewModel.updateKnobSetting(pageIndex, knobIndex, newSettings) },
+                controlIndex = controlIndex,
+                control = midiConfig.pages.getOrNull(pageIndex)?.controls?.getOrNull(controlIndex)
+                    ?: defaultControl(0, name = ""),
+                onSave = { newSettings -> midiViewModel.updateControl(pageIndex, controlIndex, newSettings) },
                 onStartLearning = { midiViewModel.startLearning(pageIndex, it) },
-                learning = learningKnob == (pageIndex to knobIndex),
+                learning = learningControl == (pageIndex to controlIndex),
                 bridgeActive = bridgeStatus.active,
                 learnedCc = learnedCc
             )
