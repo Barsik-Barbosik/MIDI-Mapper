@@ -80,7 +80,7 @@ jobs:
         with:
           upload_url: ${{ steps.create_release.outputs.upload_url }}
           asset_path: app/build/outputs/apk/android5/app-android5.apk
-          asset_name: MIDI-Squirrel-Android5.apk
+          asset_name: MIDI-Squirrel_Android5.apk
           asset_content_type: application/vnd.android.package-archive
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

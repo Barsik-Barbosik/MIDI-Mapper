@@ -16,13 +16,13 @@ val commitCount: Int = try {
 val ciRun: String? = System.getenv("GITHUB_RUN_NUMBER")
 
 android {
-    namespace = "barsikbarbosik.midimapper"
+    namespace = "barsikbarbosik.midisquirrel"
     compileSdk {
         version = release(36)
     }
 
     defaultConfig {
-        applicationId = "barsikbarbosik.midimapper"
+        applicationId = "barsikbarbosik.midisquirrel"
         minSdk = 23
         targetSdk = 36
         versionCode = commitCount

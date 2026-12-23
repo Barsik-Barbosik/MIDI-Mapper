@@ -36,7 +36,7 @@ Android app that works as a MIDI host and bridge. It listens to MIDI controllers
 
 ### Configs
 *   **Named configs:** save, load and delete. An "Unsaved changes" hint shows when pages or controls differ from the saved file.
-*   **Export and import:** through Android's file picker (phones), or straight to and from a USB stick (TV boxes, where the file picker can't be used with a remote). On the stick, configs are in `Android/data/barsikbarbosik.midimapper/files`. Imports are checked and never overwrite an existing config.
+*   **Export and import:** through Android's file picker (phones), or straight to and from a USB stick (TV boxes, where the file picker can't be used with a remote). On the stick, configs are in `Android/data/barsikbarbosik.midisquirrel/files`. Imports are checked and never overwrite an existing config.
 
 ### Headless / TV box
 *   **Auto-connect:** a background service keeps the bridge running, reconnects devices when they are plugged in, starts at boot and comes back by itself after an app update.
@@ -56,7 +56,7 @@ A device with USB host (OTG) support. Emulators have no MIDI hardware. Each rele
 | Android version | APK | MIDI devices |
 |---|---|---|
 | 6.0 and later | `MIDI-Squirrel.apk` | USB and Bluetooth |
-| 5.0 and 5.1 | `MIDI-Squirrel-Android5.apk` | USB only |
+| 5.0 and 5.1 | `MIDI-Squirrel_Android5.apk` | USB only |
 
 Android 5 has no MIDI support of its own, so its APK talks to USB MIDI devices directly. It uses the first MIDI port of a device with several. So far it has been tested on one Android 5.1 TV box.
 
@@ -75,7 +75,7 @@ Not sure what something does? Move to it with the remote (or touch it): the line
 
 1.  Install the APK and open the app once (Android only starts an app at boot after it has been opened at least once).
 2.  Choose the devices (or keep "Any connected device") and switch **Auto-connect** on (Home).
-3.  Optionally switch on **Open the app after boot**. On Android 10 and later this needs the "Display over other apps" permission; if the box has no settings screen for it, grant it with adb: `adb shell appops set barsikbarbosik.midimapper SYSTEM_ALERT_WINDOW allow`. Android 5 needs no permission for this.
+3.  Optionally switch on **Open the app after boot**. On Android 10 and later this needs the "Display over other apps" permission; if the box has no settings screen for it, grant it with adb: `adb shell appops set barsikbarbosik.midisquirrel SYSTEM_ALERT_WINDOW allow`. Android 5 needs no permission for this.
 
 The box then bridges the devices from power-on, without a screen.
 
