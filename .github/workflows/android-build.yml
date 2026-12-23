@@ -52,13 +52,18 @@ jobs:
       - name: Build with Gradle
         run: ./gradlew assembleRelease assembleAndroid5 # android5: minSdk 21, for Android 5 boxes
 
+      # The same number as the app's versionName (app/build.gradle.kts), for the release title
+      - name: Read version
+        id: version
+        run: echo "name=1.0.$(git rev-list --count HEAD)" >> "$GITHUB_OUTPUT"
+
       # Create a pre-release on GitHub
       - name: Create Release
         id: create_release
         uses: actions/create-release@v1
         with:
           tag_name: build-${{ github.run_number }}
-          release_name: Build ${{ github.run_number }}
+          release_name: MIDI Squirrel ${{ steps.version.outputs.name }} (build ${{ github.run_number }})
           draft: false
           prerelease: true
         env:
