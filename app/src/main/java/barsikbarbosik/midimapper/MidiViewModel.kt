@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
+import android.os.Build
 import android.os.PowerManager
 import android.os.Process
 import android.os.SystemClock
@@ -97,7 +98,10 @@ class MidiViewModel private constructor(private val context: Context) {
         if (Looper.myLooper() == midiThread.looper) block() else midiHandler.post(block)
     }
     private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-    private val backend: MidiBackend = AndroidMidiBackend(context, midiHandler)
+    // Android 5 (the `android5` build) has no MIDI service: talk to the USB devices directly
+    private val backend: MidiBackend =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) AndroidMidiBackend(context, midiHandler)
+        else UsbMidiBackend(context, midiHandler)
     private val powerManager = context.getSystemService(Context.POWER_SERVICE) as PowerManager
     // not SCREEN_DIM: the screen may stay off (headless); only the CPU must stay awake
     private val wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MidiMapper::MidiWakeLock")
@@ -445,6 +449,9 @@ class MidiViewModel private constructor(private val context: Context) {
     fun selectSource(name: String?) { _selectedSourceName.value = name }
 
     fun selectTarget(name: String?) { _selectedTargetName.value = name }
+
+    /** The system opened the app for a plugged-in USB device, which also gave it access (Android 5). */
+    fun onUsbAttached() = onMidiThread { backend.rescan() }
 
     /** Manual connect from the UI. */
     fun connect() {

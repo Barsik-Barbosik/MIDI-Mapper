@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Every device: a class filter would miss MIDI devices that Android 5 lists without any interface -->
+    <usb-device />
+</resources>

@@ -39,6 +39,11 @@ android {
                 "proguard-rules.pro"
             )
         }
+        // The release APK for Android 5 boxes (USB-host MIDI, see UsbMidiBackend): assembleAndroid5
+        create("android5") {
+            initWith(getByName("release"))
+            matchingFallbacks += "release"
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11
@@ -51,6 +56,11 @@ android {
         compose = true
         buildConfig = true // BuildConfig.VERSION_NAME, shown in Setup
     }
+}
+
+androidComponents {
+    // only this build goes below the app's minSdk (Android's MIDI service starts at 23)
+    beforeVariants(selector().withBuildType("android5")) { it.minSdk = 21 }
 }
 
 dependencies {

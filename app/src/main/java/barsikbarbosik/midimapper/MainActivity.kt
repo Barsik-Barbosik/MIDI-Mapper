@@ -2,6 +2,8 @@ package barsikbarbosik.midimapper
 
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.Icons
+import android.content.Intent
+import android.hardware.usb.UsbManager
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.KeyEvent
@@ -73,6 +75,16 @@ class MainActivity : ComponentActivity() {
         return super.dispatchKeyEvent(event)
     }
 
+    // only the android5 build declares this intent: elsewhere Android's MIDI service finds the devices
+    private fun checkUsbAttach(intent: Intent?) {
+        if (intent?.action == UsbManager.ACTION_USB_DEVICE_ATTACHED) viewModel.onUsbAttached()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        checkUsbAttach(intent)
+    }
+
     override fun onDestroy() {
         super.onDestroy()
         // Without autoconnect nothing keeps the process alive: keep the old behaviour of closing the MIDI ports.
@@ -81,6 +93,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        checkUsbAttach(intent)
         if (viewModel.autoConnect.value) MidiService.start(this) // e.g. after an app update
         // the status strip under the system bar is light: dark status bar icons
         enableEdgeToEdge(statusBarStyle = SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT))

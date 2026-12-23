@@ -30,6 +30,9 @@ interface MidiBackend {
 
     fun watch(onAdded: (BridgeDevice) -> Unit, onRemoved: (BridgeDevice) -> Unit)
 
+    /** The system may have just allowed access to a device: report any that is new. */
+    fun rescan() {}
+
     /** [onOpened] gets null if the device can't be opened (busy, just unplugged); may also throw. */
     fun open(device: BridgeDevice, onOpened: (MidiLink?) -> Unit)
 }

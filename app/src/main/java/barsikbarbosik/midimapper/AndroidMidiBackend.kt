@@ -7,9 +7,12 @@ import android.media.midi.MidiInputPort
 import android.media.midi.MidiManager
 import android.media.midi.MidiOutputPort
 import android.media.midi.MidiReceiver
+import android.os.Build
 import android.os.Handler
+import androidx.annotation.RequiresApi
 
 /** [MidiBackend] on Android's own MIDI service (`android.media.midi`, Android 6+). */
+@RequiresApi(Build.VERSION_CODES.M)
 class AndroidMidiBackend(context: Context, private val handler: Handler) : MidiBackend {
     private val midiManager = context.getSystemService(Context.MIDI_SERVICE) as MidiManager
 

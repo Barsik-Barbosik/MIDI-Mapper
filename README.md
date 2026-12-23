@@ -49,12 +49,21 @@ Android app that works as a MIDI host and bridge. It listens to MIDI controllers
 
 Work in progress. Builds of every commit are published on the [GitHub Releases page](https://github.com/Barsik-Barbosik/MIDI-Mapper/releases). The version (`1.0.<n>`, n = number of commits) is shown at the bottom of the Setup screen.
 
-Requires Android 6.0 (Marshmallow) or later and a device with USB host (OTG) support. Emulators have no MIDI hardware.
+## Requirements
+
+A device with USB host (OTG) support. Emulators have no MIDI hardware. Each release has two APKs:
+
+| Android version | APK | MIDI devices |
+|---|---|---|
+| 6.0 and later | `MIDI-Squirrel.apk` | USB and Bluetooth |
+| 5.0 and 5.1 | `MIDI-Squirrel-Android5.apk` | USB only |
+
+Android 5 has no MIDI support of its own, so its APK talks to USB MIDI devices directly. It uses the first MIDI port of a device with several. So far it has been tested on one Android 5.1 TV box.
 
 ## How to Use
 
-1.  Download the latest APK (`MIDI-Squirrel.apk`) from the [GitHub Releases page](https://github.com/Barsik-Barbosik/MIDI-Mapper/releases) and install it. Newer builds install over it and keep configs and settings.
-2.  Connect your MIDI devices (USB OTG adapter or hub, or Bluetooth MIDI).
+1.  Download the APK for your Android version (see Requirements) from the [GitHub Releases page](https://github.com/Barsik-Barbosik/MIDI-Mapper/releases) and install it. Newer builds install over it and keep configs and settings.
+2.  Connect your MIDI devices (USB OTG adapter or hub, or Bluetooth MIDI). On Android 5 the app asks for access to each USB device: tick "Use by default for this USB device", so the access is kept after a reboot.
 3.  Open MIDI Squirrel. On **Home**, leave From and To on "Any connected device" to bridge everything, or pick devices, then press **Connect**. Incoming messages show in the MIDI monitor on the right.
 4.  To map a controller knob: open **Controls**, press **Configure**, then hold a control (long-press, or hold OK on the remote) and move the control on your controller.
 5.  Short-press the control to open its settings: choose its type, enter the SysEx template (e.g. `F0 ... vv F7`), its values or options, channel and colour, and save.
@@ -66,18 +75,20 @@ Not sure what something does? Move to it with the remote (or touch it): the line
 
 1.  Install the APK and open the app once (Android only starts an app at boot after it has been opened at least once).
 2.  Choose the devices (or keep "Any connected device") and switch **Auto-connect** on (Home).
-3.  Optionally switch on **Open the app after boot**. On Android 10 and later this needs the "Display over other apps" permission; if the box has no settings screen for it, grant it with adb: `adb shell appops set barsikbarbosik.midimapper SYSTEM_ALERT_WINDOW allow`.
+3.  Optionally switch on **Open the app after boot**. On Android 10 and later this needs the "Display over other apps" permission; if the box has no settings screen for it, grant it with adb: `adb shell appops set barsikbarbosik.midimapper SYSTEM_ALERT_WINDOW allow`. Android 5 needs no permission for this.
 
 The box then bridges the devices from power-on, without a screen.
+
+On an Android 5 box, answer the USB access prompts (ticking "Use by default") while a screen is still attached. Other USB devices, such as a memory stick, may also make it offer to open MIDI Squirrel.
 
 Some boxes go to sleep after a while and reboot when woken. The bridge comes back by itself after the reboot, but to keep the box awake longer, raise its sleep timeout, e.g. to 8 hours: `adb shell settings put system screen_off_timeout 28800000`.
 
 ## Building from Source
 
 1.  Clone the repository: `git clone https://github.com/Barsik-Barbosik/MIDI-Mapper.git`
-2.  Open the project in Android Studio and let Gradle sync, or build from the command line with JDK 17: `./gradlew assembleRelease` (APK in `app/build/outputs/apk/release/`). The release build is R8-optimized and signed with the debug key; use it on a TV box, where the debug build (`assembleDebug`) is several times slower.
+2.  Open the project in Android Studio and let Gradle sync, or build from the command line with JDK 17: `./gradlew assembleRelease` (APK in `app/build/outputs/apk/release/`), and `./gradlew assembleAndroid5` for the Android 5 APK (`app/build/outputs/apk/android5/`). The release build is R8-optimized and signed with the debug key; use it on a TV box, where the debug build (`assembleDebug`) is several times slower.
 3.  Unit tests: `./gradlew testDebugUnitTest`. CI runs them before every build.
-4.  CI (`.github/workflows/android-build.yml`) publishes a release APK for every push to `master`. It signs with the key from the `DEBUG_KEYSTORE_BASE64` secret (the base64 of the developer's `~/.android/debug.keystore`), so CI and local builds share one signature and install over each other. Without the secret, CI signs with a throwaway key and its APK can't update an installed app.
+4.  CI (`.github/workflows/android-build.yml`) publishes both release APKs for every push to `master`. It signs with the key from the `DEBUG_KEYSTORE_BASE64` secret (the base64 of the developer's `~/.android/debug.keystore`), so CI and local builds share one signature and install over each other. Without the secret, CI signs with a throwaway key and its APK can't update an installed app.
 
 ## License
 

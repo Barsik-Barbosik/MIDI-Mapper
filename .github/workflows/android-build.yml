@@ -46,7 +46,7 @@ jobs:
 
       # Release build (R8-optimized, signed with the debug key): the debug build is far too slow on a TV box
       - name: Build with Gradle
-        run: ./gradlew assembleRelease
+        run: ./gradlew assembleRelease assembleAndroid5 # android5: minSdk 21, for Android 5 boxes
 
       # Create a pre-release on GitHub
       - name: Create Release
@@ -67,6 +67,16 @@ jobs:
           upload_url: ${{ steps.create_release.outputs.upload_url }}
           asset_path: app/build/outputs/apk/release/app-release.apk
           asset_name: MIDI-Squirrel.apk
+          asset_content_type: application/vnd.android.package-archive
+        env:
+          GITHUB_TOKEN: ${{ secrets.REPO_PAT }}
+
+      - name: Upload Android 5 APK to Release
+        uses: actions/upload-release-asset@v1
+        with:
+          upload_url: ${{ steps.create_release.outputs.upload_url }}
+          asset_path: app/build/outputs/apk/android5/app-android5.apk
+          asset_name: MIDI-Squirrel-Android5.apk
           asset_content_type: application/vnd.android.package-archive
         env:
           GITHUB_TOKEN: ${{ secrets.REPO_PAT }}

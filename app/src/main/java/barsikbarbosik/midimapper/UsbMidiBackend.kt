@@ -29,6 +29,8 @@ class UsbMidiBackend(private val context: Context, private val handler: Handler)
 
     private class Found(val usb: UsbDevice, val device: BridgeDevice)
 
+    private val reported = HashSet<Int>() // device ids the engine knows about (handler thread only)
+
     // by UsbDevice.deviceId; null = probed and not a MIDI device. Guarded by `this` (the engine starts on main).
     private val probed = HashMap<Int, Found?>()
 
@@ -52,7 +54,17 @@ class UsbMidiBackend(private val context: Context, private val handler: Handler)
             addAction(ACTION_PERMISSION)
         }
         context.registerReceiver(receiver, filter, null, handler)
-        handler.post { usb.deviceList.values.forEach { ask(it) } }
+        handler.post { reported += devices().map { it.id } }
+        // For devices that were plugged in before the app started. Not at once: at boot the system may still be
+        // about to grant the access the user made the default
+        handler.postDelayed({
+            rescan()
+            usb.deviceList.values.forEach { ask(it) }
+        }, ASK_DELAY_MS)
+    }
+
+    override fun rescan() {
+        usb.deviceList.values.forEach { if (usb.hasPermission(it)) added(it) }
     }
 
     private val receiver = object : BroadcastReceiver() {
@@ -60,9 +72,8 @@ class UsbMidiBackend(private val context: Context, private val handler: Handler)
         override fun onReceive(context: Context, intent: Intent) {
             val device = intent.getParcelableExtra<UsbDevice>(UsbManager.EXTRA_DEVICE)
             when (intent.action) {
-                UsbManager.ACTION_USB_DEVICE_ATTACHED -> device?.let {
-                    if (usb.hasPermission(it)) added(it) else ask(it)
-                }
+                // no asking here: the system shows its own prompt for a new device (see the android5 manifest)
+                UsbManager.ACTION_USB_DEVICE_ATTACHED -> device?.let { if (usb.hasPermission(it)) added(it) }
                 UsbManager.ACTION_USB_DEVICE_DETACHED -> device?.let { removed(it) }
                 ACTION_PERMISSION -> {
                     val answered = asking
@@ -77,7 +88,7 @@ class UsbMidiBackend(private val context: Context, private val handler: Handler)
 
     private fun added(device: UsbDevice) {
         val found = synchronized(this) { probe(device) } ?: return
-        onAdded(found.device)
+        if (reported.add(found.device.id)) onAdded(found.device)
     }
 
     private fun removed(device: UsbDevice) {
@@ -86,6 +97,7 @@ class UsbMidiBackend(private val context: Context, private val handler: Handler)
             asking = null
             askNext()
         }
+        reported -= device.deviceId
         val found = synchronized(this) { probed.remove(device.deviceId) } ?: return
         onRemoved(found.device)
     }
@@ -138,39 +150,44 @@ class UsbMidiBackend(private val context: Context, private val handler: Handler)
     private fun link(id: Int): Link? {
         val device = synchronized(this) { probed[id] }?.usb ?: return null
         val connection = usb.openDevice(device) ?: return null
-        val midi = UsbMidiDescriptors.find(connection.rawDescriptors)
-        if (midi != null) {
-            val usbInterface = interfaceOf(device, midi)
+        var link: Link? = null
+        try {
+            val midi = UsbMidiDescriptors.find(connection.rawDescriptors) ?: return null
+            // null when Android lists no interfaces for the device: then it has to be built
+            val listed = (0 until device.interfaceCount).map { device.getInterface(it) }.firstOrNull { it.id == midi.id }
+            val usbInterface = listed ?: buildInterface(midi)
             if (connection.claimInterface(usbInterface, true)) { // true: take it from the kernel's driver
-                return Link(connection, usbInterface, midi)
+                link = Link(connection, usbInterface, midi, endpointOf(listed, midi.input), endpointOf(listed, midi.output))
             }
+            return link
+        } finally {
+            if (link == null) connection.close()
         }
-        connection.close()
-        return null
     }
 
-    private fun interfaceOf(device: UsbDevice, midi: UsbMidiInterface): UsbInterface =
-        (0 until device.interfaceCount).map { device.getInterface(it) }.firstOrNull { it.id == midi.id }
-        // not listed: build it. The constructors are hidden but public, and Android 5 doesn't restrict them
-            ?: UsbInterface::class.java
-                .getConstructor(INT, INT, String::class.java, INT, INT, INT)
-                .newInstance(midi.id, midi.alternateSetting, null, UsbConstants.USB_CLASS_AUDIO, MIDI_STREAMING, 0)
+    // The constructors are hidden but public, and Android 5 doesn't restrict them
+    private fun buildInterface(midi: UsbMidiInterface): UsbInterface =
+        UsbInterface::class.java
+            .getConstructor(INT, INT, String::class.java, INT, INT, INT)
+            .newInstance(midi.id, midi.alternateSetting, null, UsbConstants.USB_CLASS_AUDIO, MIDI_STREAMING, 0)
 
-    private fun endpointOf(usbInterface: UsbInterface, info: UsbEndpointInfo): UsbEndpoint =
-        (0 until usbInterface.endpointCount).map { usbInterface.getEndpoint(it) }
-            .firstOrNull { it.address == info.address }
+    /** A built interface must not be asked for its endpoints (it has no list at all: NullPointerException). */
+    private fun endpointOf(listed: UsbInterface?, info: UsbEndpointInfo?): UsbEndpoint? {
+        if (info == null) return null
+        return listed?.let { i -> (0 until i.endpointCount).map { i.getEndpoint(it) }.firstOrNull { it.address == info.address } }
             ?: UsbEndpoint::class.java
                 .getConstructor(INT, INT, INT, INT)
                 .newInstance(info.address, info.attributes, info.maxPacketSize, info.interval)
+    }
 
     /** Reading and writing each have their own thread, so a slow device can't hold up the MIDI thread. */
     private inner class Link(
         private val connection: UsbDeviceConnection,
         private val usbInterface: UsbInterface,
-        private val midi: UsbMidiInterface
+        private val midi: UsbMidiInterface,
+        private val input: UsbEndpoint?,
+        private val output: UsbEndpoint?
     ) : MidiLink {
-        private val input = midi.input?.let { endpointOf(usbInterface, it) }
-        private val output = midi.output?.let { endpointOf(usbInterface, it) }
         private val queue = LinkedBlockingQueue<ByteArray>(QUEUE_SIZE)
         private var reader: Thread? = null
         private var writer: Thread? = null
@@ -242,6 +259,7 @@ class UsbMidiBackend(private val context: Context, private val handler: Handler)
         const val TAG = "UsbMidi"
         const val ACTION_PERMISSION = "barsikbarbosik.midimapper.USB_PERMISSION"
         const val MIDI_STREAMING = 3
+        const val ASK_DELAY_MS = 3000L
         const val READ_TIMEOUT_MS = 100 // how long close() may wait for the reader
         const val WRITE_TIMEOUT_MS = 200
         const val CLOSE_WAIT_MS = 500L
