@@ -32,7 +32,8 @@ fun RotaryKnob(
     max: Int = 127,
     offset: Int = 0,
     color: Color = Color.Gray,
-    accent: Color = Color.DarkGray
+    accent: Color = Color.DarkGray,
+    enabled: Boolean = true // false: dragging doesn't turn it (Configure mode)
 ) {
     val startAngle = 120f
     val sweepAngle = 300f
@@ -44,8 +45,8 @@ fun RotaryKnob(
 
     Canvas(
         modifier
-            .pointerInput(min, max) {
-                detectDragGestures { change, _ ->
+            .pointerInput(min, max, enabled) {
+                if (enabled) detectDragGestures { change, _ ->
                     val center = Offset(size.width / 2f, size.height / 2f)
                     val dx = change.position.x - center.x
                     val dy = change.position.y - center.y

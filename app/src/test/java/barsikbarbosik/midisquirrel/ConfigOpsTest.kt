@@ -71,6 +71,42 @@ class ConfigOpsTest {
         assertEquals(listOf("A", "B", "C"), names(state))
     }
 
+    // ---- controls ----
+
+    private val grid = PageLayout.normalize(state.config).let { PagedState(it, state.values) }
+
+    @Test fun addedControlGetsItsOwnValue() {
+        val added = PageOps.addControl(grid, 0, ControlSettings("n", 0, 127, "", column = 5, row = 1))!!
+        assertEquals(listOf(10, 11, 0, 20, 21, 22, 30), added.values)
+        assertNull(PageOps.addControl(grid, 0, ControlSettings("n", 0, 127, "", column = 0, row = 0)))
+    }
+
+    @Test fun removedControlTakesItsValue() {
+        val left = PageOps.removeControl(grid, 1, 1)!!
+        assertEquals(listOf(10, 11, 20, 22, 30), left.values)
+        assertEquals(listOf("B0", "B2"), left.config.pages[1].controls.map { it.name })
+        assertNull(PageOps.removeControl(grid, 1, 3))
+    }
+
+    @Test fun duplicateCopiesTheValueButNotTheCc() {
+        val mapped = grid.copy(config = grid.config.copy(pages = grid.config.pages.map { p ->
+            p.copy(controls = p.controls.map { it.copy(cc = 7, channel = 1) })
+        }))
+        val copied = PageOps.duplicateControl(mapped, 0, 0)!!
+        val copy = copied.config.pages[0].controls.last()
+        assertEquals(listOf(10, 11, 10, 20, 21, 22, 30), copied.values)
+        assertNull(copy.cc)
+        assertNull(copy.channel)
+        assertEquals(2 to 0, copy.column to copy.row) // the next free cell
+        assertNull(PageOps.duplicateControl(mapped.copy(config = mapped.config.copy(columns = 2, rows = 1)), 0, 0))
+    }
+
+    @Test fun moveControlKeepsTheValues() {
+        val moved = PageOps.moveControl(grid.config, 0, 0, 7, 2)!!
+        assertEquals(7 to 2, moved.pages[0].controls[0].let { it.column to it.row })
+        assertNull(PageOps.moveControl(grid.config, 0, 0, 8, 0))
+    }
+
     @Test fun configFileNames() {
         assertEquals("Default.json", ConfigFiles.fileNameFor("Default"))
         assertEquals("Live set.json", ConfigFiles.fileNameFor("  Live set "))
@@ -88,7 +124,7 @@ class ConfigOpsTest {
     @Test fun exportReadsBackTheSame() {
         val config = state.config.copy(
             selectedSourceDeviceName = "Casio",
-            pages = listOf(ControlPage("P", listOf(ControlSettings("k", 0, 16383, "F0 vl vh F7", cc = 7, channel = 2, scale = true))))
+            pages = listOf(ControlPage("P", listOf(ControlSettings("k", 0, 16383, "F0 vl vh F7", cc = 7, channel = 2, scale = true, column = 2, row = 1))))
         )
         assertEquals(config, ok(ConfigFiles.parse(ConfigFiles.toJson(config))))
     }
@@ -107,10 +143,12 @@ class ConfigOpsTest {
         bad(ConfigFiles.parse("[1,2]"))
         bad(ConfigFiles.parse("{}"))                                   // any object would decode: pages required
         bad(ConfigFiles.parse("""{"configName":"x","pages":[]}"""))
-        bad(ConfigFiles.parse("""{"pages":[{"name":"P","controls":[]}]}"""))
         bad(ConfigFiles.parse("""{"pages":[{"name":"P"}]}"""))          // controls missing
         bad(ConfigFiles.parse("""{"pages":"oops"}"""))
     }
+
+    @Test fun anEmptyPageImports() =
+        assertEquals(0, ok(ConfigFiles.parse("""{"pages":[{"name":"P","controls":[]}]}""")).pages[0].controls.size)
 
     @Test fun blankNameBecomesImported() =
         assertEquals("Imported", ok(ConfigFiles.parse("""{"configName":"  ","pages":[{"name":"P","controls":

@@ -1,38 +1,40 @@
 package barsikbarbosik.midisquirrel.ui.screens
 
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.focusable
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Done
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.NoteAdd
+import androidx.compose.material.icons.filled.OpenWith
+import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.Sensors
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -47,103 +49,168 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEvent
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onKeyEvent
-import androidx.compose.ui.input.key.type
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
-import barsikbarbosik.midisquirrel.ControlGrid
-import barsikbarbosik.midisquirrel.ControlMapping
-import barsikbarbosik.midisquirrel.ControlType
 import barsikbarbosik.midisquirrel.ControlPage
-import barsikbarbosik.midisquirrel.ControlSettings
+import barsikbarbosik.midisquirrel.ControlType
+import barsikbarbosik.midisquirrel.PageLayout
+import barsikbarbosik.midisquirrel.ui.LocalNotify
 import barsikbarbosik.midisquirrel.ui.ScreenHint
-import barsikbarbosik.midisquirrel.ui.controls.EditOutlineColor
-import barsikbarbosik.midisquirrel.ui.controls.FocusOutlineColor
-import barsikbarbosik.midisquirrel.ui.controls.ButtonFace
-import barsikbarbosik.midisquirrel.ui.controls.ControlShape
-import barsikbarbosik.midisquirrel.ui.controls.ListFace
+import barsikbarbosik.midisquirrel.ui.controls.ConfirmDialog
 import barsikbarbosik.midisquirrel.ui.controls.PickerDialog
-import barsikbarbosik.midisquirrel.ui.controls.RotaryKnob
-import barsikbarbosik.midisquirrel.ui.controls.SelectFace
-import barsikbarbosik.midisquirrel.ui.controls.ToggleFace
-import barsikbarbosik.midisquirrel.ui.controls.VerticalSlider
+import barsikbarbosik.midisquirrel.ui.controls.RoundIconButton
+import barsikbarbosik.midisquirrel.ui.controls.TextInputDialog
 import barsikbarbosik.midisquirrel.ui.controls.focusOutline
-import barsikbarbosik.midisquirrel.ui.controls.focusRing
 import barsikbarbosik.midisquirrel.ui.hint
-import barsikbarbosik.midisquirrel.ui.theme.KnobColors
 import barsikbarbosik.midisquirrel.ui.theme.MidiOrange
+import kotlin.math.abs
 
-private val GRID_SPACING = 8.dp
-private val RING_ROOM = 8.dp      // the focus ring is drawn 2 dp + 5 dp outside the knob
-private val LABEL_HEIGHT = 36.dp  // name + mapping line under a knob
+/** A grid cell as one number (for saved state). */
+private fun code(cell: PageLayout.Cell) = cell.row * 100 + cell.column
+private fun cell(code: Int) = PageLayout.Cell(code % 100, code / 100)
 
 /**
- * A page of controls (knobs, sliders, switches, buttons, select boxes and lists), one equal cell each, sized so the whole page fits the screen (no scrolling on a TV); on a narrow screen it falls
- * back to a scrolling grid. Header: page chips (switch page) and the Configure / Done toggle.
- * Switching pages keeps this screen and its tiles (the grid reuses them by index), only their settings and
- * values change: much faster than a new screen per page on the TV box.
+ * A page of controls (knobs, sliders, switches, buttons, select boxes and lists) on the config's grid
+ * ([ControlsGrid]). Header: page chips, Save (when there are unsaved changes) and Configure / Done; in Configure
+ * mode also "add page" and the page menu. In Configure mode OK on a control opens its menu (settings, learn CC,
+ * move, duplicate, delete) and OK on an empty cell adds a control.
+ * Switching pages keeps this screen and its cells, only their contents change: much faster than a new screen per
+ * page on the TV box.
  */
 @Composable
 fun ControlsScreen(
     pages: List<ControlPage>,
     pageIndex: Int,
-    onGoToPage: (Int) -> Unit,
+    columns: Int,
+    rows: Int,
     controlValues: List<Int>,
-    controls: List<ControlSettings>,
+    unsaved: Boolean,
+    onSave: () -> Unit,
+    onGoToPage: (Int) -> Unit,
     onControlValueChange: (Int, Int) -> Unit,
     learningIndex: Int?,
     bridgeActive: Boolean,
     onStartLearning: (Int) -> Unit,
     onCancelLearning: () -> Unit,
+    onAddControl: (type: ControlType, column: Int, row: Int) -> Unit,
+    onDuplicateControl: (Int) -> Unit,
+    onDeleteControl: (Int) -> Unit,
+    onMoveControl: (index: Int, column: Int, row: Int) -> Unit,
+    onAddPage: () -> Unit,
+    onRenamePage: (Int, String) -> Unit,
+    onMovePage: (from: Int, to: Int) -> Unit,
+    onDeletePage: (Int) -> Unit,
     navController: NavController
 ) {
+    val page = pages[pageIndex]
+    val notify = LocalNotify.current
     var isConfigurable by rememberSaveable { mutableStateOf(false) }
-    // the control whose settings were opened: it gets the remote focus back on return
-    var lastOpened by rememberSaveable { mutableStateOf(-1) }
+    // the cell whose settings were opened: it gets the remote focus back on return
+    var openedCell by rememberSaveable { mutableStateOf(-1) }
+    // a cell that should take the focus (after a move, a new control, a dialog)
+    var focusCell by remember { mutableStateOf(openedCell.takeIf { it >= 0 }?.let(::cell)) }
+    // where the focus was last in the grid, for a page flip; null = it is elsewhere
+    var lastFocused by remember { mutableStateOf<PageLayout.Cell?>(null) }
+    // per page: a page flip ends a move and closes the dialogs
+    var moving by remember(pageIndex) { mutableStateOf<Int?>(null) }   // the control the arrows move
+    var menuFor by remember(pageIndex) { mutableStateOf<Int?>(null) }  // control menu
+    var addingAt by remember(pageIndex) { mutableStateOf<PageLayout.Cell?>(null) }
+    var deleting by remember(pageIndex) { mutableStateOf<Int?>(null) }
+    var pageMenu by remember(pageIndex) { mutableStateOf(false) }
+    var renamingPage by remember(pageIndex) { mutableStateOf(false) }
+    var deletingPage by remember(pageIndex) { mutableStateOf(false) }
+    val configureFocus = remember { FocusRequester() }
+
     // leaving Configure mode (or this page) stops a pending MIDI-learn
-    LaunchedEffect(isConfigurable) { if (!isConfigurable && learningIndex != null) onCancelLearning() }
+    LaunchedEffect(isConfigurable) {
+        if (!isConfigurable) {
+            moving = null
+            if (learningIndex != null) onCancelLearning()
+        }
+    }
     DisposableEffect(Unit) { onDispose { onCancelLearning() } }
 
+    // the focused cell may be empty on the new page, and an empty cell can't be focused in play mode
+    LaunchedEffect(pageIndex) {
+        val was = lastFocused ?: return@LaunchedEffect
+        if (isConfigurable || PageLayout.indexAt(page, was.column, was.row) != null) return@LaunchedEffect
+        val nearest = page.controls.map(PageLayout::cellOf)
+            .minByOrNull { abs(it.column - was.column) + abs(it.row - was.row) * 2 }
+        if (nearest != null) focusCell = nearest else configureFocus.requestFocus()
+    }
+
+    BackHandler(enabled = isConfigurable) {
+        when {
+            moving != null -> moving = null
+            learningIndex != null -> onCancelLearning()
+            else -> isConfigurable = false
+        }
+    }
+
+    val movingName = moving?.let { page.controls.getOrNull(it)?.name }
     ScreenHint(
-        if (isConfigurable) "Configure: OK opens a control's settings \u00B7 hold OK (or long-press) learns its CC"
-        else "Move to a control: this line says how to use it \u00B7 CH+/CH\u2212: next/previous page"
+        when {
+            movingName != null -> "Moving \"$movingName\": arrows move it, OK or Back: done (touch: tap a cell)"
+            isConfigurable -> "Configure: OK on a control: settings, learn CC, move\u2026 \u00B7 OK on + adds one"
+            else -> "Move to a control: this line says how to use it \u00B7 CH+/CH\u2212: next/previous page"
+        }
     )
 
     Column(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(
+            modifier = Modifier.onFocusChanged { if (it.hasFocus) lastFocused = null },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
             val chips = rememberLazyListState()
-            LaunchedEffect(pageIndex) { chips.animateScrollToItem(pageIndex) }
+            LaunchedEffect(pageIndex, pages.size) { chips.animateScrollToItem(pageIndex) }
             LazyRow(
                 state = chips,
                 modifier = Modifier.weight(1f),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 contentPadding = PaddingValues(4.dp)
             ) {
-                itemsIndexed(pages) { index, page ->
+                itemsIndexed(pages) { index, p ->
                     FilterChip(
                         selected = index == pageIndex,
                         onClick = { if (index != pageIndex) onGoToPage(index) },
-                        label = { Text(page.name, maxLines = 1) },
+                        label = { Text(p.name, maxLines = 1) },
                         modifier = Modifier
                             .focusOutline(FilterChipDefaults.shape)
-                            .hint("Page ${index + 1} of ${pages.size}: ${page.name}")
+                            .hint("Page ${index + 1} of ${pages.size}: ${p.name}")
                     )
+                }
+            }
+            if (isConfigurable) {
+                RoundIconButton(Icons.Filled.NoteAdd, "Add page", modifier = Modifier.hint("Adds a page at the end.")) {
+                    onAddPage()
+                    onGoToPage(pages.size)
+                }
+                RoundIconButton(
+                    Icons.Filled.MoreVert, "Page menu",
+                    modifier = Modifier.hint("Rename, move or delete \"${page.name}\".")
+                ) { pageMenu = true }
+            }
+            if (unsaved) {
+                OutlinedButton(
+                    onClick = {
+                        onSave()
+                        notify("Saved")
+                        configureFocus.requestFocus() // this button goes away
+                    },
+                    modifier = Modifier.focusOutline().hint("Unsaved changes: writes the config to the device."),
+                    contentPadding = PaddingValues(horizontal = 16.dp)
+                ) {
+                    Icon(Icons.Filled.Save, contentDescription = null)
+                    Spacer(Modifier.size(ButtonDefaults.IconSpacing))
+                    Text("Save")
                 }
             }
             Button(
                 onClick = { isConfigurable = !isConfigurable },
-                modifier = Modifier.focusOutline().hint(
+                modifier = Modifier.focusRequester(configureFocus).focusOutline().hint(
                     if (isConfigurable) "Done: back to playing the controls."
-                    else "Configure: choose each control's type, map it to a controller CC and set what it sends."
+                    else "Configure: add, move and remove controls, map them to CCs and set what they send."
                 ),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = if (isConfigurable) MidiOrange else MaterialTheme.colorScheme.primary
@@ -156,296 +223,143 @@ fun ControlsScreen(
             }
         }
 
-        BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
-            val fit = ControlGrid.fit(
-                count = controls.size,
-                width = maxWidth.value,
-                height = maxHeight.value,
-                label = LABEL_HEIGHT.value,
-                spacing = GRID_SPACING.value,
-                ring = RING_ROOM.value
-            )
-            // doesn't fit (phone in portrait): 4 columns of a readable size, scrolling
-            val columns = if (fit.fits) fit.columns else maxOf(3, (maxWidth / 96.dp).toInt())
-            val knobSize = if (fit.fits) fit.knob.dp else minOf(72.dp, maxWidth / columns - RING_ROOM * 2 - GRID_SPACING)
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(columns),
-                modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.spacedBy(GRID_SPACING, if (fit.fits) Alignment.CenterVertically else Alignment.Top),
-                horizontalArrangement = Arrangement.spacedBy(GRID_SPACING)
-            ) {
-                // content type: a cell only reuses a control of the same type when the page changes
-                items(controls.size, contentType = { controls[it].type }) { index ->
-                    ControlTile(
-                        index = index,
-                        page = pageIndex,
-                        setting = controls[index],
-                        value = controlValues.getOrElse(index) { 0 },
-                        knobSize = knobSize,
-                        isConfigurable = isConfigurable,
-                        learning = learningIndex == index,
-                        bridgeActive = bridgeActive,
-                        refocus = index == lastOpened,
-                        onValueChange = { onControlValueChange(index, it) },
-                        onOpenSettings = {
-                            lastOpened = index
-                            navController.navigate("control-settings/$pageIndex/$index")
-                        },
-                        onStartLearning = { onStartLearning(index) },
-                        onCancelLearning = onCancelLearning
-                    )
+        ControlsGrid(
+            page = page,
+            pageIndex = pageIndex,
+            columns = columns,
+            rows = rows,
+            values = controlValues,
+            configurable = isConfigurable,
+            learningIndex = learningIndex,
+            bridgeActive = bridgeActive,
+            moving = moving,
+            focusCell = focusCell,
+            onFocused = { lastFocused = it },
+            onFocusTaken = { focusCell = null; openedCell = -1 },
+            onValueChange = onControlValueChange,
+            onActivate = { at ->
+                val index = PageLayout.indexAt(page, at.column, at.row)
+                when {
+                    index == null -> addingAt = at
+                    learningIndex == index -> onCancelLearning()
+                    else -> menuFor = index
                 }
-            }
-        }
-    }
-}
-
-private fun isOk(e: KeyEvent) = e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter
-
-/** What OK and the arrows do on a control in play mode, for the hint line. */
-private fun playHint(type: ControlType) = when (type) {
-    ControlType.KNOB -> "Knob: OK starts/stops turning it, arrows turn it (hold = faster)."
-    ControlType.SLIDER -> "Slider: OK starts/stops moving it, arrows move it (hold = faster)."
-    ControlType.TOGGLE -> "Switch: OK flips it on/off."
-    ControlType.BUTTON -> "Button: OK presses it (held OK holds it)."
-    ControlType.SELECT -> "Select box: OK opens its choices."
-    ControlType.LIST -> "Select list: OK starts/stops choosing, up/down chooses."
-}
-
-@OptIn(ExperimentalFoundationApi::class) // BringIntoViewRequester
-@Composable
-private fun ControlTile(
-    index: Int,
-    page: Int,
-    setting: ControlSettings,
-    value: Int,
-    knobSize: Dp,
-    isConfigurable: Boolean,
-    learning: Boolean,
-    bridgeActive: Boolean,
-    refocus: Boolean,
-    onValueChange: (Int) -> Unit,
-    onOpenSettings: () -> Unit,
-    onStartLearning: () -> Unit,
-    onCancelLearning: () -> Unit
-) {
-    // scroll the whole tile (control + name + mapping) into view when it gets focus, not just the control
-    val tileInView = remember { BringIntoViewRequester() }
-    val type = setting.type
-    Column(
-        modifier = Modifier.bringIntoViewRequester(tileInView).padding(vertical = RING_ROOM), // the grid clips: keep the ring inside the cell
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(2.dp)
-    ) {
-        // Remote control: focus a control with the arrows; what OK does depends on the type (see playHint).
-        // In Configure mode OK opens the settings and holding OK starts MIDI-learn, for every type.
-        var focused by remember { mutableStateOf(false) }
-        // per page: after a page flip nothing carries over to the control that took this tile's place
-        var editing by remember(page) { mutableStateOf(false) }     // knob / slider / list: arrows change it
-        var longPressed by remember(page) { mutableStateOf(false) } // OK held in Configure mode: don't also open settings
-        var okDown by remember(page) { mutableStateOf(false) }      // select: open on key up, after a key down here
-        var picking by remember(page) { mutableStateOf(false) }     // select: the choices dialog is open
-        val focusRequester = remember { FocusRequester() }
-        LaunchedEffect(Unit) { if (refocus) focusRequester.requestFocus() }
-        fun toggleLearning() = if (learning) onCancelLearning() else onStartLearning()
-        LaunchedEffect(focused) { if (focused) tileInView.bringIntoView() }
-        val range = ControlMapping.stateRange(setting)
-        val labels = setting.options.map { it.label }
-        val shape = if (type == ControlType.KNOB || type == ControlType.BUTTON) CircleShape else ControlShape
-
-        // every face is centred in the same square, so names line up across a row; the focus ring hugs the face
-        Box(Modifier.size(knobSize), contentAlignment = Alignment.Center) {
-        Box(
-            modifier = Modifier
-                .focusRequester(focusRequester)
-                // before focusable(): onFocusChanged only sees the focus targets after it
-                .hint(
-                    when {
-                        isConfigurable -> "${type.label} ${index + 1}: OK opens its settings, hold OK learns its CC."
-                        else -> playHint(type)
-                    }
-                )
-                .onFocusChanged {
-                    focused = it.isFocused
-                    if (!it.isFocused) {
-                        editing = false
-                        okDown = false
-                        if (type == ControlType.BUTTON && value != 0 && !isConfigurable) onValueChange(0) // don't leave it held
-                    }
-                }
-                .onKeyEvent { e ->
-                    val ok = isOk(e)
-                    if (isConfigurable && ok) {
-                        // Configure mode: short OK = settings, hold OK = MIDI-learn (decided on key up / first repeat)
-                        when {
-                            e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0 -> longPressed = false
-                            e.type == KeyEventType.KeyDown && !longPressed -> { longPressed = true; toggleLearning() }
-                            e.type == KeyEventType.KeyUp && !longPressed ->
-                                if (learning) onCancelLearning() else onOpenSettings()
-                        }
-                        return@onKeyEvent true
-                    }
-                    if (isConfigurable && learning && (e.key == Key.Back || e.key == Key.Escape)) {
-                        if (e.type == KeyEventType.KeyDown) onCancelLearning()
-                        return@onKeyEvent true
-                    }
-                    if (isConfigurable) return@onKeyEvent false
-                    val down = e.type == KeyEventType.KeyDown
-                    val first = down && e.nativeKeyEvent.repeatCount == 0
-                    when (type) {
-                        ControlType.TOGGLE -> if (ok) { if (first) onValueChange(if (value != 0) 0 else 1); true } else false
-                        ControlType.BUTTON -> if (ok) {
-                            if (first) onValueChange(1) else if (e.type == KeyEventType.KeyUp) onValueChange(0)
-                            true
-                        } else false
-                        ControlType.SELECT -> if (ok) {
-                            if (first) okDown = true
-                            else if (e.type == KeyEventType.KeyUp && okDown) { okDown = false; picking = true }
-                            true
-                        } else false
-                        ControlType.KNOB, ControlType.SLIDER, ControlType.LIST -> {
-                            if (!down) return@onKeyEvent false
-                            // knob / slider: ~128 steps over the range (a 0..16383 knob would otherwise take forever);
-                            // list: one option per press
-                            val step = if (type == ControlType.LIST) 1
-                            else maxOf(1, kotlin.math.abs(setting.maxValue - setting.minValue) / 127) *
-                                if (e.nativeKeyEvent.repeatCount > 8) 5 else 1
-                            fun change(delta: Int) = onValueChange((value + delta * step).coerceIn(range))
-                            // a list runs top to bottom: down = next option
-                            val up = if (type == ControlType.LIST) -1 else 1
-                            when (e.key) {
-                                Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
-                                    if (first) editing = !editing
-                                    true
-                                }
-                                Key.DirectionLeft -> if (editing) { change(-1); true } else false
-                                Key.DirectionRight -> if (editing) { change(1); true } else false
-                                Key.DirectionDown -> if (editing) { change(-up); true } else false
-                                Key.DirectionUp -> if (editing) { change(up); true } else false
-                                Key.Back, Key.Escape -> if (editing) { editing = false; true } else false
-                                else -> false
-                            }
-                        }
-                    }
-                }
-                .focusable()
-                .focusRing(
-                    visible = editing || focused || learning,
-                    shape = shape,
-                    color = if (editing || learning) EditOutlineColor else FocusOutlineColor,
-                    width = if (editing || learning) 5.dp else 3.dp,
-                    gap = 2.dp // outside: the arc stroke reaches past the bounds, and a dark knob would hide an inner ring
-                )
-                .pointerInput(isConfigurable, learning) {
-                    if (isConfigurable) {
-                        detectTapGestures(
-                            onTap = { if (learning) onCancelLearning() else onOpenSettings() },
-                            onLongPress = { toggleLearning() }
-                        )
-                    }
-                }
-        ) {
-            val circleColor = Color(setting.color)
-            val arcColor = KnobColors.accentFor(circleColor)
-            val face = Modifier.size(knobSize)
-            // a switch and a select box are wider than tall: a square would leave an empty frame around them
-            val wide = { ratio: Float -> Modifier.width(knobSize).height(knobSize * ratio) }
-            val play = !isConfigurable
-            when (type) {
-                ControlType.KNOB -> RotaryKnob(
-                    value = value,
-                    onValueChange = onValueChange,
-                    modifier = face,
-                    min = setting.minValue,
-                    max = setting.maxValue,
-                    offset = setting.offset,
-                    color = circleColor,
-                    accent = arcColor
-                )
-                ControlType.SLIDER -> VerticalSlider(
-                    value = value,
-                    onValueChange = onValueChange,
-                    modifier = face,
-                    min = setting.minValue,
-                    max = setting.maxValue,
-                    offset = setting.offset,
-                    color = circleColor,
-                    accent = arcColor,
-                    enabled = play
-                )
-                ControlType.TOGGLE -> ToggleFace(
-                    on = value != 0,
-                    onToggle = { onValueChange(if (value != 0) 0 else 1) },
-                    modifier = wide(0.62f),
-                    color = circleColor,
-                    accent = arcColor,
-                    enabled = play
-                )
-                ControlType.BUTTON -> ButtonFace(
-                    pressed = value != 0,
-                    onPress = { onValueChange(1) },
-                    onRelease = { onValueChange(0) },
-                    modifier = face,
-                    color = circleColor,
-                    accent = arcColor,
-                    enabled = play
-                )
-                ControlType.SELECT -> SelectFace(
-                    label = labels.getOrNull(value) ?: "\u2014",
-                    onOpen = { picking = true },
-                    modifier = wide(0.46f),
-                    color = circleColor,
-                    accent = arcColor,
-                    enabled = play
-                )
-                ControlType.LIST -> ListFace(
-                    labels = labels,
-                    selected = value,
-                    onSelect = onValueChange,
-                    modifier = face,
-                    color = circleColor,
-                    accent = arcColor,
-                    enabled = play
-                )
-            }
-        }
-        }
-        if (picking) {
-            PickerDialog(
-                title = setting.name,
-                names = labels,
-                onPick = { picking = false; onValueChange(it) },
-                onDismiss = { picking = false },
-                selected = value
-            )
-        }
-        Text(
-            setting.name,
-            style = MaterialTheme.typography.bodySmall,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center
-        )
-        // what this control listens to and what it sends, at a glance (a fixed line, so the layout doesn't jump)
-        val channel = setting.channel?.let { " \u00B7 ch $it" } ?: ""
-        Text(
-            text = when {
-                learning && !bridgeActive -> "Connect first\u2026"
-                learning -> "Move a control\u2026"
-                !isConfigurable -> ""
-                setting.cc == null -> if (setting.sysex.isNotBlank()) "SysEx" else "not mapped"
-                setting.sysex.isNotBlank() -> "CC ${setting.cc}$channel \u2192 SysEx"
-                else -> "CC ${setting.cc}$channel \u2192 passed on"
             },
-            style = MaterialTheme.typography.labelSmall,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.height(14.dp),
-            color = when {
-                learning -> MidiOrange
-                setting.cc == null && setting.sysex.isBlank() -> MaterialTheme.colorScheme.outline
-                else -> MaterialTheme.colorScheme.primary
-            }
+            onMove = { index, to ->
+                onMoveControl(index, to.column, to.row)
+                focusCell = to
+            },
+            onFinishMove = { moving = null },
+            modifier = Modifier.fillMaxWidth().weight(1f)
+        )
+    }
+
+    // ---- dialogs ----
+
+    addingAt?.let { at ->
+        PickerDialog(
+            title = "Add a control",
+            names = ControlType.entries.map { it.label },
+            icons = List(ControlType.entries.size) { Icons.Filled.Widgets },
+            onPick = { i ->
+                addingAt = null
+                onAddControl(ControlType.entries[i], at.column, at.row)
+                focusCell = at
+            },
+            onDismiss = { addingAt = null; focusCell = at }
+        )
+    }
+    menuFor?.let { index ->
+        val control = page.controls.getOrNull(index) ?: return@let
+        val at = PageLayout.cellOf(control)
+        PickerDialog(
+            title = control.name,
+            names = listOf("Settings", "Learn CC", "Move", "Duplicate", "Delete"),
+            icons = listOf(
+                Icons.Filled.Settings, Icons.Filled.Sensors, Icons.Filled.OpenWith,
+                Icons.Filled.ContentCopy, Icons.Filled.Delete
+            ),
+            onPick = { choice ->
+                menuFor = null
+                if (choice != 0) focusCell = at
+                when (choice) {
+                    0 -> {
+                        openedCell = code(at) // focused again on return
+                        navController.navigate("control-settings/$pageIndex/$index")
+                    }
+                    1 -> onStartLearning(index)
+                    2 -> { onCancelLearning(); moving = index }
+                    3 -> {
+                        val free = PageLayout.freeCell(page, columns, rows, at)
+                        if (free == null) notify("No free cell: make the grid bigger in Setup")
+                        else {
+                            onDuplicateControl(index)
+                            focusCell = free
+                        }
+                    }
+                    4 -> deleting = index
+                }
+            },
+            onDismiss = { menuFor = null; focusCell = at }
+        )
+    }
+    deleting?.let { index ->
+        val control = page.controls.getOrNull(index) ?: return@let
+        val at = PageLayout.cellOf(control)
+        ConfirmDialog(
+            title = "Delete control?",
+            text = "\"${control.name}\" and its settings will be removed from this page (on disk after Save).",
+            confirmText = "Delete",
+            confirmIcon = Icons.Filled.Delete,
+            onConfirm = { deleting = null; onDeleteControl(index); focusCell = at },
+            onDismiss = { deleting = null; focusCell = at }
+        )
+    }
+    if (pageMenu) {
+        val items = buildList {
+            add(Triple("Rename page", Icons.Filled.Edit) { renamingPage = true })
+            if (pageIndex > 0) add(Triple("Move page left", Icons.AutoMirrored.Filled.ArrowBack) {
+                onMovePage(pageIndex, pageIndex - 1)
+                onGoToPage(pageIndex - 1)
+            })
+            if (pageIndex < pages.lastIndex) add(Triple("Move page right", Icons.AutoMirrored.Filled.ArrowForward) {
+                onMovePage(pageIndex, pageIndex + 1)
+                onGoToPage(pageIndex + 1)
+            })
+            if (pages.size > 1) add(Triple("Delete page", Icons.Filled.Delete) { deletingPage = true })
+        }
+        PickerDialog(
+            title = page.name,
+            names = items.map { it.first },
+            icons = items.map { it.second },
+            onPick = { pageMenu = false; items[it].third() },
+            onDismiss = { pageMenu = false }
+        )
+    }
+    if (renamingPage) {
+        TextInputDialog(
+            title = "Page name",
+            initial = page.name,
+            onDone = { name ->
+                if (name.isNotBlank()) onRenamePage(pageIndex, name)
+                renamingPage = false
+            },
+            onDismiss = { renamingPage = false }
+        )
+    }
+    if (deletingPage) {
+        ConfirmDialog(
+            title = "Delete page?",
+            text = "\"${page.name}\" and the settings of its ${page.controls.size} controls will be removed " +
+                "from this config (on disk after Save).",
+            confirmText = "Delete",
+            confirmIcon = Icons.Filled.Delete,
+            onConfirm = {
+                deletingPage = false
+                onDeletePage(pageIndex)
+                configureFocus.requestFocus()
+            },
+            onDismiss = { deletingPage = false }
         )
     }
 }

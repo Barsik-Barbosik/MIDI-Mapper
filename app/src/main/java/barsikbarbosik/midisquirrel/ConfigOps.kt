@@ -47,6 +47,54 @@ object PageOps {
         return PagedState(state.config.copy(pages = pages.filterIndexed { i, _ -> i != index }), newValues.flatten())
     }
 
+    /** Appends [control] to page [index]; null if there is no such page or its cell is taken. */
+    fun addControl(state: PagedState, index: Int, control: ControlSettings, value: Int = 0): PagedState? {
+        val page = state.config.pages.getOrNull(index) ?: return null
+        if (PageLayout.indexAt(page, control.column, control.row) != null) return null
+        val values = perPage(state.config, state.values).toMutableList()
+        values[index] = values[index] + value
+        return PagedState(withPage(state.config, index, page.copy(controls = page.controls + control)), values.flatten())
+    }
+
+    fun removeControl(state: PagedState, index: Int, control: Int): PagedState? {
+        val page = state.config.pages.getOrNull(index) ?: return null
+        if (control !in page.controls.indices) return null
+        val values = perPage(state.config, state.values).toMutableList()
+        values[index] = values[index].filterIndexed { i, _ -> i != control }
+        val left = page.copy(controls = page.controls.filterIndexed { i, _ -> i != control })
+        return PagedState(withPage(state.config, index, left), values.flatten())
+    }
+
+    /**
+     * A copy of a control, with its value, in the next empty cell; null if the grid is full. The copy has no CC:
+     * only the first control with a CC reacts to it.
+     */
+    fun duplicateControl(state: PagedState, index: Int, control: Int): PagedState? {
+        val page = state.config.pages.getOrNull(index) ?: return null
+        val source = page.controls.getOrNull(control) ?: return null
+        val cell = PageLayout.freeCell(page, state.config.columns, state.config.rows, PageLayout.cellOf(source))
+            ?: return null
+        val copy = source.copy(
+            name = if (PageLayout.isDefaultName(source.name, source.type)) PageLayout.nextName(page, source.type)
+            else source.name,
+            cc = null,
+            channel = null,
+            column = cell.column,
+            row = cell.row
+        )
+        return addControl(state, index, copy, perPage(state.config, state.values)[index][control])
+    }
+
+    /** Moves a control to a cell (swapping with a control there); null if out of range. */
+    fun moveControl(config: MidiConfig, index: Int, control: Int, column: Int, row: Int): MidiConfig? {
+        val page = config.pages.getOrNull(index) ?: return null
+        if (control !in page.controls.indices || column !in 0 until config.columns || row !in 0 until config.rows) return null
+        return withPage(config, index, PageLayout.move(page, control, column, row))
+    }
+
+    private fun withPage(config: MidiConfig, index: Int, page: ControlPage) =
+        config.copy(pages = config.pages.mapIndexed { i, p -> if (i == index) page else p })
+
     /** Renames page [index] (trimmed); null if out of range or the name is blank. */
     fun rename(config: MidiConfig, index: Int, name: String): MidiConfig? {
         val clean = name.trim()
@@ -82,8 +130,7 @@ object ConfigFiles {
             return Parsed.Bad("Not a MIDI Squirrel config")
         }
         if (config.pages.isEmpty()) return Parsed.Bad("The config has no pages")
-        if (config.pages.any { it.controls.isEmpty() }) return Parsed.Bad("A page in the config has no controls")
-        return Parsed.Ok(config.copy(configName = config.configName.trim().ifEmpty { "Imported" }))
+        return Parsed.Ok(PageLayout.normalize(config).copy(configName = config.configName.trim().ifEmpty { "Imported" }))
     }
 
     /** [name], or "name (2)", "name (3)" … : the first that doesn't clash with [existing] (by file name). */

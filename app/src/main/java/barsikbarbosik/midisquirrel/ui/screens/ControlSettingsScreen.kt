@@ -46,6 +46,8 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import barsikbarbosik.midisquirrel.ControlMapping
+import barsikbarbosik.midisquirrel.ControlPage
+import barsikbarbosik.midisquirrel.PageLayout
 import barsikbarbosik.midisquirrel.ControlSettings
 import barsikbarbosik.midisquirrel.ControlType
 import barsikbarbosik.midisquirrel.SelectOption
@@ -74,6 +76,7 @@ private data class OptionRow(val label: String, val value: String)
 fun ControlSettingsScreen(
     navController: NavController,
     controlIndex: Int,
+    page: ControlPage,
     control: ControlSettings,
     onSave: (ControlSettings) -> Unit,
     onStartLearning: (Int) -> Unit,
@@ -105,7 +108,7 @@ fun ControlSettingsScreen(
     fun changeType(new: ControlType) {
         if (new == type) return
         // a default name ("Knob 3") follows the type ("Slider 3"); a name the user gave stays
-        if (name == "${type.short} ${controlIndex + 1}") name = "${new.short} ${controlIndex + 1}"
+        name = PageLayout.nameForType(page, controlIndex, name, type, new)
         if ((new == ControlType.SELECT || new == ControlType.LIST) && options.isEmpty()) {
             options = defaultOptions().map { OptionRow(it.label, it.value.toString()) }
         }
@@ -113,7 +116,7 @@ fun ControlSettingsScreen(
     }
 
     /** The settings as they would be saved. */
-    fun current() = ControlSettings(
+    fun current() = control.copy( // keeps the grid cell
         name = name,
         minValue = minValue.toIntOrNull() ?: 0,
         maxValue = maxValue.toIntOrNull() ?: 127,
@@ -130,7 +133,7 @@ fun ControlSettingsScreen(
     )
 
     val isSelect = type == ControlType.SELECT || type == ControlType.LIST
-    ScreenHint("${type.label} ${controlIndex + 1}: changes apply when you press Save; Back or Cancel drops them.")
+    ScreenHint("$name: changes apply when you press Save; Back or Cancel drops them.")
     // start on the Type picker, not on the navigation rail
     val firstFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) { firstFocus.requestFocus() }
@@ -156,7 +159,7 @@ fun ControlSettingsScreen(
     }
 
     val controlCard = @Composable { modifier: Modifier ->
-        Section("${type.label} ${controlIndex + 1}", modifier) {
+        Section(type.label, modifier) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 PickerButton(
                     title = "Control type",

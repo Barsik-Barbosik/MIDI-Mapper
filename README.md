@@ -20,7 +20,7 @@ Android app that works as a MIDI host and bridge. It listens to MIDI controllers
 *   **Low latency:** MIDI is routed on its own high-priority thread, never through the UI.
 
 ### Controls: CC to SysEx
-*   **Pages of on-screen controls** (20 per page). Rename, reorder and delete pages.
+*   **Pages of on-screen controls** on a grid (8 × 3 to start with; set columns and rows in **Setup**). A new page has 8 knobs; add, move, duplicate and delete controls, leaving empty cells to group them. Add, rename, reorder and delete pages.
 *   **Control types:** each control can be a **knob**, a **slider**, a **toggle switch**, a **button**, a **select box** (the chosen option, OK opens the list) or a **select list** (the options shown in the cell). Choose the type in the control's settings.
 *   **MIDI learn:** move a control on your controller to map it; the CC and its MIDI channel are learned.
 *   **CC to SysEx:** a mapped CC moves its control and sends the control's SysEx instead of the CC. A control without SysEx lets the CC pass through.
@@ -65,9 +65,11 @@ Android 5 has no MIDI support of its own, so its APK talks to USB MIDI devices d
 1.  Download the APK for your Android version (see Requirements) from the [GitHub Releases page](https://github.com/Barsik-Barbosik/MIDI-Mapper/releases) and install it. Newer builds install over it and keep configs and settings.
 2.  Connect your MIDI devices (USB OTG adapter or hub, or Bluetooth MIDI). On Android 5 the app asks for access to each USB device: tick "Use by default for this USB device", so the access is kept after a reboot.
 3.  Open MIDI Squirrel. On **Home**, leave From and To on "Any connected device" to bridge everything, or pick devices, then press **Connect**. Incoming messages show in the MIDI monitor on the right.
-4.  To map a controller knob: open **Controls**, press **Configure**, then hold a control (long-press, or hold OK on the remote) and move the control on your controller.
-5.  Short-press the control to open its settings: choose its type, enter the SysEx template (e.g. `F0 ... vv F7`), its values or options, channel and colour, and save.
-6.  Moving the mapped control now sends the SysEx to the target. Press **Save** in **Setup** to keep the mapping.
+4.  Open **Controls** and press **Configure**. OK (or tap) on an empty **+** cell adds a control; OK on a control opens its menu: **Settings**, **Learn CC**, **Move**, **Duplicate**, **Delete**.
+5.  To map a controller knob: choose **Learn CC**, then move the control on your controller.
+6.  In **Settings** choose the control's type, enter the SysEx template (e.g. `F0 ... vv F7`), its values or options, channel and colour, and save.
+7.  **Move**: the arrows move the control to another cell (swapping with a control there), OK ends. With touch you can also long-press and drag it.
+8.  Moving the mapped control now sends the SysEx to the target. Press **Save** (next to Configure, or in Setup) to keep the changes.
 
 Not sure what something does? Move to it with the remote (or touch it): the line at the bottom of the screen explains it.
 

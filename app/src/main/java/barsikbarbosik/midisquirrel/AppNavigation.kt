@@ -61,7 +61,10 @@ data class ControlSettings(
     /** Button: also sends [minValue] when released (else only [maxValue] on press). */
     var sendOnRelease: Boolean = false,
     /** Select box / list: the choices, in order. */
-    var options: List<SelectOption> = emptyList()
+    var options: List<SelectOption> = emptyList(),
+    /** The cell of the page's grid it sits in, from 0; -1 = not placed yet ([PageLayout.normalize] places it). */
+    var column: Int = -1,
+    var row: Int = -1
 )
 
 @Serializable
@@ -70,7 +73,10 @@ data class ControlPage(
     var controls: List<ControlSettings>
 )
 
-const val CONTROLS_PER_PAGE = 20
+/** Knobs a new page starts with (fewer if the grid is smaller). */
+const val CONTROLS_PER_PAGE = 8
+const val DEFAULT_COLUMNS = 8
+const val DEFAULT_ROWS = 3
 
 /** Choices a new select box / list starts with. */
 fun defaultOptions() = List(3) { SelectOption("Option ${it + 1}", it) }
@@ -85,10 +91,21 @@ fun defaultControl(index: Int, name: String = "Knob ${index + 1}") = ControlSett
     color = 0xFF9E9E9E // grey: KnobColors.default (the model has no UI imports)
 )
 
-fun defaultControlPage(pageNumber: Int) = ControlPage(
+fun defaultControlPage(pageNumber: Int, columns: Int = DEFAULT_COLUMNS, rows: Int = DEFAULT_ROWS) = ControlPage(
     name = "Page $pageNumber",
-    controls = List(CONTROLS_PER_PAGE) { defaultControl(it) }
+    controls = List(minOf(CONTROLS_PER_PAGE, columns * rows)) {
+        defaultControl(it).copy(column = it % columns, row = it / columns)
+    }
 )
+
+/** A control added to a page in Configure mode, in the cell [column], [row]. */
+fun newControl(page: ControlPage, type: ControlType, column: Int, row: Int) =
+    defaultControl(0, name = PageLayout.nextName(page, type)).copy(
+        type = type,
+        options = if (type == ControlType.SELECT || type == ControlType.LIST) defaultOptions() else emptyList(),
+        column = column,
+        row = row
+    )
 
 @Serializable
 data class MidiConfig(
@@ -97,7 +114,10 @@ data class MidiConfig(
     var selectedTargetDeviceName: String? = null,
     var pages: List<ControlPage> = listOf(defaultControlPage(1)),
     /** Fixed SysEx (no value placeholder) sent once to a connecting target before its control values, e.g. Zoom editor mode. */
-    var resendPrelude: String = ""
+    var resendPrelude: String = "",
+    /** The grid every page's controls sit in. */
+    var columns: Int = DEFAULT_COLUMNS,
+    var rows: Int = DEFAULT_ROWS
 )
 
 /**
@@ -131,6 +151,13 @@ fun AppNavigation(
     val openAtBoot by midiViewModel.openAtBoot.collectAsState()
     val learningControl by midiViewModel.learningControl.collectAsState()
     val deviceFilters by midiViewModel.deviceFilters.collectAsState()
+    val savedConfig by midiViewModel.savedConfig.collectAsState()
+    // pages, grid and name differ from the file (device picks are saved along, but don't count)
+    val unsaved = savedConfig?.let {
+        it.configName != midiConfig.configName || it.pages != midiConfig.pages ||
+            it.resendPrelude != midiConfig.resendPrelude ||
+            it.columns != midiConfig.columns || it.rows != midiConfig.rows
+    } ?: true
 
     NavHost(navController = navController, startDestination = "main", modifier = modifier) {
         composable("main") {
@@ -161,10 +188,10 @@ fun AppNavigation(
             )
         }
         composable("setup") {
-            val savedConfig by midiViewModel.savedConfig.collectAsState()
             SetupScreen(
                 midiConfig = midiConfig,
-                unsaved = savedConfig?.let { it.configName != midiConfig.configName || it.pages != midiConfig.pages || it.resendPrelude != midiConfig.resendPrelude } ?: true,
+                unsaved = unsaved,
+                onGridSizeChange = midiViewModel::setGridSize,
                 onConfigNameChange = { midiViewModel.updateConfigName(it) },
                 onSaveConfig = { midiViewModel.saveMidiConfig() },
                 onLoadConfig = { midiViewModel.loadMidiConfig(midiViewModel.configFileName(it)) },
@@ -193,9 +220,20 @@ fun AppNavigation(
             ControlsScreen(
                 pages = midiConfig.pages,
                 pageIndex = pageIndex,
+                columns = midiConfig.columns,
+                rows = midiConfig.rows,
+                unsaved = unsaved,
+                onSave = { midiViewModel.saveMidiConfig() },
+                onAddControl = { type, column, row -> midiViewModel.addControl(pageIndex, type, column, row) },
+                onDuplicateControl = { midiViewModel.duplicateControl(pageIndex, it) },
+                onDeleteControl = { midiViewModel.removeControl(pageIndex, it) },
+                onMoveControl = { index, column, row -> midiViewModel.moveControl(pageIndex, index, column, row) },
+                onAddPage = { midiViewModel.addPage() },
+                onRenamePage = { index, name -> midiViewModel.renamePage(index, name) },
+                onMovePage = { from, to -> midiViewModel.movePage(from, to) },
+                onDeletePage = { midiViewModel.deletePage(it) },
                 onGoToPage = onControlPageChange,
                 controlValues = pageControlValues,
-                controls = page.controls,
                 onControlValueChange = { index, value -> midiViewModel.onControlValueChange(controlsBefore + index, value) },
                 learningIndex = learningControl?.takeIf { it.first == pageIndex }?.second,
                 bridgeActive = bridgeStatus.active,
@@ -216,6 +254,7 @@ fun AppNavigation(
             ControlSettingsScreen(
                 navController = navController,
                 controlIndex = controlIndex,
+                page = midiConfig.pages.getOrNull(pageIndex) ?: ControlPage("", emptyList()),
                 control = midiConfig.pages.getOrNull(pageIndex)?.controls?.getOrNull(controlIndex)
                     ?: defaultControl(0, name = ""),
                 onSave = { newSettings -> midiViewModel.updateControl(pageIndex, controlIndex, newSettings) },

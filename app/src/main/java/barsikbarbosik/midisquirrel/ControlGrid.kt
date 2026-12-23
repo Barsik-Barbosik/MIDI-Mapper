@@ -1,23 +1,27 @@
 package barsikbarbosik.midisquirrel
 
-import kotlin.math.ceil
 import kotlin.math.floor
 
 /**
- * Lays out a page of knobs so the whole page fits the available area without scrolling (pure: dp in, dp out).
- * Every column count is tried; the one giving the biggest knob wins.
+ * Sizes the cells of a page's grid (pure: dp in, dp out) so that the whole grid fits the available area, which
+ * means no scrolling on a TV.
  */
 object ControlGrid {
-    /** [fits] false: even the best layout would make knobs smaller than the minimum; scroll instead. */
-    data class Fit(val columns: Int, val rows: Int, val knob: Float, val fits: Boolean)
+    /**
+     * @param knob size of a control's face
+     * @param fits false: the grid would need faces smaller than the minimum, so it scrolls
+     * @param narrow false unless even the columns don't fit: the play screen then ignores the grid and flows
+     */
+    data class Cell(val knob: Float, val width: Float, val height: Float, val fits: Boolean, val narrow: Boolean)
 
     /**
-     * @param label height under each knob (name, mapping line)
+     * @param label height under each control (name, mapping line)
      * @param spacing gap between cells
-     * @param ring room around a knob for its focus ring (each side)
+     * @param ring room around a control for its focus ring (each side)
      */
-    fun fit(
-        count: Int,
+    fun cell(
+        columns: Int,
+        rows: Int,
         width: Float,
         height: Float,
         label: Float,
@@ -25,18 +29,14 @@ object ControlGrid {
         ring: Float,
         minKnob: Float = 56f,
         maxKnob: Float = 120f,
-        maxColumns: Int = 12
-    ): Fit {
-        if (count <= 0) return Fit(1, 0, maxKnob, true)
-        var best = Fit(1, count, 0f, false)
-        for (cols in 1..minOf(count, maxColumns)) {
-            val rows = ceil(count / cols.toFloat()).toInt()
-            val cellW = (width - spacing * (cols - 1)) / cols
-            val cellH = (height - spacing * (rows - 1)) / rows
-            val knob = floor(minOf(cellW - 2 * ring, cellH - label - 2 * ring)).coerceAtMost(maxKnob)
-            // a bigger knob wins; at the cap, prefer fewer rows (the page reads left to right)
-            if (knob > best.knob || (knob == best.knob && rows < best.rows)) best = Fit(cols, rows, knob, true)
-        }
-        return if (best.knob >= minKnob) best else best.copy(fits = false)
+        scrollKnob: Float = 72f
+    ): Cell {
+        val cellW = (width - spacing * (columns - 1)) / columns
+        val cellH = (height - spacing * (rows - 1)) / rows
+        val byWidth = cellW - 2 * ring
+        val best = floor(minOf(byWidth, cellH - label - 2 * ring, maxKnob))
+        val fits = best >= minKnob
+        val knob = if (fits) best else floor(byWidth).coerceIn(minKnob, scrollKnob)
+        return Cell(knob, maxOf(floor(cellW), knob + 2 * ring), knob + label + 2 * ring, fits, floor(byWidth) < minKnob)
     }
 }

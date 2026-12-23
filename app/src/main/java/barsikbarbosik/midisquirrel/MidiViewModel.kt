@@ -607,10 +607,25 @@ class MidiViewModel private constructor(private val context: Context) {
         _controlValues.value = next.values
     }
 
-    fun addPage() = editPages { PageOps.add(it, defaultControlPage(it.config.pages.size + 1)) }
+    fun addPage() = editPages {
+        PageOps.add(it, defaultControlPage(it.config.pages.size + 1, it.config.columns, it.config.rows))
+    }
     fun movePage(from: Int, to: Int) = editPages { PageOps.move(it, from, to) }
     fun deletePage(index: Int) = editPages { PageOps.delete(it, index) }
     fun renamePage(index: Int, name: String) = editPages { s -> PageOps.rename(s.config, index, name)?.let { s.copy(config = it) } }
+
+    fun addControl(pageIndex: Int, type: ControlType, column: Int, row: Int) = editPages { s ->
+        s.config.pages.getOrNull(pageIndex)?.let { PageOps.addControl(s, pageIndex, newControl(it, type, column, row)) }
+    }
+    fun duplicateControl(pageIndex: Int, index: Int) = editPages { PageOps.duplicateControl(it, pageIndex, index) }
+    fun removeControl(pageIndex: Int, index: Int) = editPages { PageOps.removeControl(it, pageIndex, index) }
+    fun moveControl(pageIndex: Int, index: Int, column: Int, row: Int) = editPages { s ->
+        PageOps.moveControl(s.config, pageIndex, index, column, row)?.let { s.copy(config = it) }
+    }
+    /** A new grid for all pages; does nothing if a page has more controls than it holds. */
+    fun setGridSize(columns: Int, rows: Int) = editPages { s ->
+        PageLayout.resize(s.config, columns, rows)?.let { s.copy(config = it) }
+    }
 
     /** Deletes a saved config file; the loaded config can't be deleted (it would come back on the next save). */
     fun deleteConfig(configName: String): Boolean =

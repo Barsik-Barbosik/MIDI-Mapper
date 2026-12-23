@@ -56,11 +56,13 @@ import androidx.compose.ui.unit.dp
 import barsikbarbosik.midisquirrel.BuildConfig
 import barsikbarbosik.midisquirrel.ConfigFiles
 import barsikbarbosik.midisquirrel.MidiConfig
+import barsikbarbosik.midisquirrel.PageLayout
 import barsikbarbosik.midisquirrel.SysexParser
 import barsikbarbosik.midisquirrel.ui.LocalNotify
 import barsikbarbosik.midisquirrel.ui.ScreenHint
 import barsikbarbosik.midisquirrel.ui.controls.ConfirmDialog
 import barsikbarbosik.midisquirrel.ui.controls.DialogTextField
+import barsikbarbosik.midisquirrel.ui.controls.NumberStepper
 import barsikbarbosik.midisquirrel.ui.controls.PickerButton
 import barsikbarbosik.midisquirrel.ui.controls.PickerDialog
 import barsikbarbosik.midisquirrel.ui.controls.RoundIconButton
@@ -89,6 +91,7 @@ fun SetupScreen(
     usbConfigFiles: suspend () -> List<java.io.File>,
     onImportFromUsb: suspend (java.io.File) -> String,
     getAvailableConfigs: () -> List<String>,
+    onGridSizeChange: (columns: Int, rows: Int) -> Unit,
     onAddPage: () -> Unit,
     onMovePage: (from: Int, to: Int) -> Unit,
     onRenamePage: (Int, String) -> Unit,
@@ -129,6 +132,13 @@ fun SetupScreen(
     }
 
     ScreenHint("A config holds the control pages and the chosen devices. Save keeps changes after a restart.")
+
+    // one grid for all pages; a size too small for the fullest page is refused
+    val resize = { columns: Int, rows: Int ->
+        val needed = PageLayout.fullest(midiConfig)
+        if (needed > columns * rows) notify("A page has $needed controls: too many for $columns \u00D7 $rows")
+        else onGridSizeChange(columns, rows)
+    }
 
     val configCard = @Composable { modifier: Modifier ->
         Section("Configuration", modifier) {
@@ -231,6 +241,7 @@ fun SetupScreen(
                     version()
                 }
                 Section("Pages", Modifier.weight(1f).fillMaxHeight()) {
+                    GridSizeRow(midiConfig.columns, midiConfig.rows, resize)
                     PagesList(
                         midiConfig, onAddPage, onMovePage, addPageFocus, onOpenPage,
                         onRename = { renaming = it }, onDelete = { deletingPage = it },
@@ -245,6 +256,7 @@ fun SetupScreen(
             ) {
                 configCard(Modifier.fillMaxWidth())
                 Section("Pages", Modifier.fillMaxWidth()) {
+                    GridSizeRow(midiConfig.columns, midiConfig.rows, resize)
                     PagesList(
                         midiConfig, onAddPage, onMovePage, addPageFocus, onOpenPage,
                         onRename = { renaming = it }, onDelete = { deletingPage = it },
@@ -331,6 +343,27 @@ fun SetupScreen(
     }
 }
 
+/** Columns and rows of the grid the controls of every page sit in. */
+@Composable
+private fun GridSizeRow(columns: Int, rows: Int, onChange: (columns: Int, rows: Int) -> Unit) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        NumberStepper(
+            label = "Grid columns",
+            value = columns.toString(),
+            onValueChange = { v -> v.toIntOrNull()?.let { onChange(it.coerceIn(PageLayout.COLUMNS), rows) } },
+            range = PageLayout.COLUMNS,
+            modifier = Modifier.weight(1f).hint("Cells across every page. Big grids get small controls, or scroll.")
+        )
+        NumberStepper(
+            label = "Grid rows",
+            value = rows.toString(),
+            onValueChange = { v -> v.toIntOrNull()?.let { onChange(columns, it.coerceIn(PageLayout.ROWS)) } },
+            range = PageLayout.ROWS,
+            modifier = Modifier.weight(1f).hint("Cells down every page. More than 3 rows scroll on a TV.")
+        )
+    }
+}
+
 /** Page rows (open, rename, move, delete) in their own scrolling list, "Add page" below it. */
 @Composable
 private fun ColumnScope.PagesList(
@@ -394,7 +427,7 @@ private fun ColumnScope.PagesList(
     }
     Button(
         onClick = onAddPage,
-        modifier = Modifier.focusRequester(addPageFocus).focusOutline().hint("Adds a page of 20 controls at the end.")
+        modifier = Modifier.focusRequester(addPageFocus).focusOutline().hint("Adds a page with 8 knobs at the end.")
     ) {
         Icon(Icons.Filled.NoteAdd, contentDescription = null)
         Spacer(Modifier.size(ButtonDefaults.IconSpacing))

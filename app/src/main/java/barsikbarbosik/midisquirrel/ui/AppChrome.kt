@@ -41,6 +41,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -90,6 +91,8 @@ fun Modifier.hint(text: String): Modifier = composed {
     val current by rememberUpdatedState(text)
     var mine by remember { mutableStateOf(false) }
     DisposableEffect(state) { onDispose { if (mine && state.focused == current) state.focused = null } }
+    // the text may change under the focus (e.g. a control moved into the focused cell)
+    LaunchedEffect(text) { if (mine) state.focused = text }
     this
         .onFocusChanged {
             if (it.hasFocus) {

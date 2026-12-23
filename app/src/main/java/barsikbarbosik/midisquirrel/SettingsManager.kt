@@ -64,7 +64,7 @@ object SettingsManager {
                 return defaultConfig(fileName.removeSuffix(".json"))
             }
             try {
-                Json.decodeFromString<MidiConfig>(json)
+                PageLayout.normalize(Json.decodeFromString<MidiConfig>(json))
             } catch (e: SerializationException) {
                 e.printStackTrace()
                 defaultConfig(fileName.removeSuffix(".json"))
