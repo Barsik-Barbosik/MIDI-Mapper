@@ -66,8 +66,26 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import barsikbarbosik.midisquirrel.ControlType
 import barsikbarbosik.midisquirrel.ui.theme.MidiGreen
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.ArrowDropDownCircle
+import androidx.compose.material.icons.filled.LinearScale
+import androidx.compose.material.icons.filled.RadioButtonChecked
+import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.ToggleOn
 import kotlinx.coroutines.delay
+
+/** The icon of a control type, the same wherever a type is chosen. */
+val ControlType.icon: ImageVector
+    get() = when (this) {
+        ControlType.KNOB -> Icons.Filled.Speed
+        ControlType.SLIDER -> Icons.Filled.LinearScale
+        ControlType.TOGGLE -> Icons.Filled.ToggleOn
+        ControlType.BUTTON -> Icons.Filled.RadioButtonChecked
+        ControlType.SELECT -> Icons.Filled.ArrowDropDownCircle
+        ControlType.LIST -> Icons.AutoMirrored.Filled.List
+    }
 
 /**
  * Remote/D-pad friendly replacement for dropdown menus: a button that opens a dialog with a list of
@@ -82,7 +100,8 @@ fun PickerButton(
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
     enabled: Boolean = true,
-    containerColor: Color = Color.Transparent // e.g. white where the button sits on the grey page, not on a card
+    containerColor: Color = Color.Transparent, // e.g. white where the button sits on the grey page, not on a card
+    itemIcons: List<ImageVector>? = null // one per item, in the dialog
 ) {
     var open by remember { mutableStateOf(false) }
     OutlinedButton(
@@ -106,7 +125,8 @@ fun PickerButton(
             title = title,
             names = items(),
             onPick = { index -> open = false; onPick(index, items().getOrElse(index) { "" }) },
-            onDismiss = { open = false }
+            onDismiss = { open = false },
+            icons = itemIcons
         )
     }
 }

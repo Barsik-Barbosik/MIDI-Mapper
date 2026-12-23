@@ -1,8 +1,12 @@
 package barsikbarbosik.midisquirrel.ui
 
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.foundation.background
+import androidx.compose.ui.res.painterResource
+import barsikbarbosik.midisquirrel.R
 import barsikbarbosik.midisquirrel.ui.theme.MidiGreenDark
 import barsikbarbosik.midisquirrel.ui.controls.focusRing
 import androidx.compose.ui.semantics.Role
@@ -256,6 +260,11 @@ fun NavRail(current: Destination?, onNavigate: (Destination) -> Unit, panicVisib
             .padding(horizontal = 8.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        Image(
+            painterResource(R.drawable.ic_squirrel), contentDescription = null,
+            // the whole width of the rail, past its padding, so the cable reaches the edge
+            modifier = Modifier.align(Alignment.CenterHorizontally).requiredSize(88.dp, 73.dp)
+        )
         Destination.entries.forEach { d ->
             RailTile(d.icon, d.label, selected = d == current, onClick = { onNavigate(d) }, modifier = Modifier.hint(d.hint))
         }

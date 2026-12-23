@@ -1,6 +1,5 @@
 package barsikbarbosik.midisquirrel.ui.screens
 
-import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -61,6 +60,7 @@ import barsikbarbosik.midisquirrel.ui.controls.RoundIconButton
 import barsikbarbosik.midisquirrel.ui.controls.Section
 import barsikbarbosik.midisquirrel.ui.controls.SwitchRow
 import barsikbarbosik.midisquirrel.ui.controls.focusOutline
+import barsikbarbosik.midisquirrel.ui.controls.icon
 import barsikbarbosik.midisquirrel.ui.hint
 import barsikbarbosik.midisquirrel.ui.theme.KnobColors
 import barsikbarbosik.midisquirrel.ui.theme.MidiOrange
@@ -166,7 +166,8 @@ fun ControlSettingsScreen(
                     buttonText = "Type: ${type.label}",
                     items = { ControlType.entries.map { it.label } },
                     onPick = { i, _ -> changeType(ControlType.entries[i]) },
-                    icon = Icons.Filled.Widgets,
+                    icon = type.icon,
+                    itemIcons = ControlType.entries.map { it.icon },
                     modifier = Modifier.weight(1f).focusRequester(firstFocus)
                         .hint("What this control is: knob, slider, toggle switch, button, select box or select list.")
                 )

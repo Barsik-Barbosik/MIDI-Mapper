@@ -27,7 +27,6 @@ import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
@@ -61,6 +60,7 @@ import barsikbarbosik.midisquirrel.ui.controls.PickerDialog
 import barsikbarbosik.midisquirrel.ui.controls.RoundIconButton
 import barsikbarbosik.midisquirrel.ui.controls.TextInputDialog
 import barsikbarbosik.midisquirrel.ui.controls.focusOutline
+import barsikbarbosik.midisquirrel.ui.controls.icon
 import barsikbarbosik.midisquirrel.ui.hint
 import barsikbarbosik.midisquirrel.ui.theme.MidiOrange
 import kotlin.math.abs
@@ -260,7 +260,7 @@ fun ControlsScreen(
         PickerDialog(
             title = "Add a control",
             names = ControlType.entries.map { it.label },
-            icons = List(ControlType.entries.size) { Icons.Filled.Widgets },
+            icons = ControlType.entries.map { it.icon },
             onPick = { i ->
                 addingAt = null
                 onAddControl(ControlType.entries[i], at.column, at.row)
