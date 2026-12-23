@@ -101,7 +101,7 @@ class MainActivity : ComponentActivity() {
                 BackHandler(enabled = currentBackStackEntry?.destination?.route == "main") { confirmExit = true }
                 if (confirmExit) {
                     ConfirmDialog(
-                        title = "Exit MIDI Mapper?",
+                        title = "Exit MIDI Squirrel?",
                         text = if (autoConnect) "Auto-connect is on: the bridge keeps running in the background."
                         else if (bridgeStatus.active) "The bridge stops and the MIDI devices are released."
                         else "The app closes.",
@@ -149,7 +149,7 @@ class MainActivity : ComponentActivity() {
                 val title = when {
                     route?.contains("control-settings") == true -> "Control settings"
                     pageIndex != null -> "Controls"
-                    current == Destination.HOME -> "MIDI Mapper"
+                    current == Destination.HOME -> "MIDI Squirrel"
                     else -> current?.label ?: ""
                 }
                 val onNavigate = { d: Destination ->

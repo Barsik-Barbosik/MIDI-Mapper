@@ -74,12 +74,12 @@ object ConfigFiles {
         val config = try {
             // every MidiConfig field has a default, so any JSON object would decode: require the pages
             val root = json.parseToJsonElement(text)
-            if (root !is JsonObject || root["pages"] !is JsonArray) return Parsed.Bad("Not a MIDI Mapper config")
+            if (root !is JsonObject || root["pages"] !is JsonArray) return Parsed.Bad("Not a MIDI Squirrel config")
             json.decodeFromJsonElement(MidiConfig.serializer(), root)
         } catch (e: SerializationException) {
-            return Parsed.Bad("Not a MIDI Mapper config (${e.message?.lineSequence()?.firstOrNull()?.take(80)})")
+            return Parsed.Bad("Not a MIDI Squirrel config (${e.message?.lineSequence()?.firstOrNull()?.take(80)})")
         } catch (e: IllegalArgumentException) {
-            return Parsed.Bad("Not a MIDI Mapper config")
+            return Parsed.Bad("Not a MIDI Squirrel config")
         }
         if (config.pages.isEmpty()) return Parsed.Bad("The config has no pages")
         if (config.pages.any { it.controls.isEmpty() }) return Parsed.Bad("A page in the config has no controls")

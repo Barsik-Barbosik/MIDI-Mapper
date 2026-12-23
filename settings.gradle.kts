@@ -19,5 +19,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "MIDI Mapper"
+rootProject.name = "MIDI Squirrel"
 include(":app")

@@ -288,7 +288,7 @@ fun OpenAtBootRow(openAtBoot: Boolean, onChange: (Boolean) -> Unit) {
             }
         },
         modifier = Modifier.hint(
-            if (missing) "Needs the \"Display over other apps\" permission for MIDI Mapper (Android settings \u2192 Apps)."
+            if (missing) "Needs the \"Display over other apps\" permission for MIDI Squirrel (Android settings \u2192 Apps)."
             else "Shows this screen when the device starts, e.g. on a TV box. The bridge runs either way."
         )
     ) {

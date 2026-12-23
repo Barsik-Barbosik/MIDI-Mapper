@@ -1,4 +1,10 @@
-# MIDI Mapper
+<p align="center">
+  <img src="docs/icon.png" alt="MIDI Squirrel icon: a red squirrel holding a MIDI cable" width="320">
+</p>
+
+# MIDI Squirrel
+
+**CC to SysEx mapper and MIDI hub for Android.**
 
 Android app that works as a MIDI host and bridge. It listens to MIDI controllers, can turn their CC messages into custom SysEx for another device (e.g. to control a guitar multi-effects pedal from a knob controller), and passes everything else through unchanged. It runs on phones and tablets, and headless on an Android TV box: plug the devices in, and the box bridges them from boot, with no screen needed.
 
@@ -47,9 +53,9 @@ Requires Android 6.0 (Marshmallow) or later and a device with USB host (OTG) sup
 
 ## How to Use
 
-1.  Download the latest APK (`MIDI-Mapper.apk`) from the [GitHub Releases page](https://github.com/Barsik-Barbosik/MIDI-Mapper/releases) and install it. Newer builds install over it and keep configs and settings.
+1.  Download the latest APK (`MIDI-Squirrel.apk`) from the [GitHub Releases page](https://github.com/Barsik-Barbosik/MIDI-Mapper/releases) and install it. Newer builds install over it and keep configs and settings.
 2.  Connect your MIDI devices (USB OTG adapter or hub, or Bluetooth MIDI).
-3.  Open MIDI Mapper. On **Home**, leave From and To on "Any connected device" to bridge everything, or pick devices, then press **Connect**. Incoming messages show in the MIDI monitor on the right.
+3.  Open MIDI Squirrel. On **Home**, leave From and To on "Any connected device" to bridge everything, or pick devices, then press **Connect**. Incoming messages show in the MIDI monitor on the right.
 4.  To map a controller knob: open **Controls**, press **Configure**, then hold a control (long-press, or hold OK on the remote) and move the control on your controller.
 5.  Short-press the control to open its settings: choose its type, enter the SysEx template (e.g. `F0 ... vv F7`), its values or options, channel and colour, and save.
 6.  Moving the mapped control now sends the SysEx to the target. Press **Save** in **Setup** to keep the mapping.

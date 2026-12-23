@@ -213,7 +213,7 @@ fun SetupScreen(
 
     val version = @Composable {
         Text(
-            "MIDI Mapper ${BuildConfig.VERSION_NAME}",
+            "MIDI Squirrel ${BuildConfig.VERSION_NAME}",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )

@@ -101,7 +101,7 @@ class MidiService : Service() {
         }
         return builder
             .setSmallIcon(R.drawable.ic_notification) // the manifest declares no app icon: applicationInfo.icon is 0
-            .setContentTitle("MIDI Mapper")
+            .setContentTitle("MIDI Squirrel")
             .setContentText(text)
             .apply { if (detail != null) setStyle(Notification.BigTextStyle().bigText("$text\n$detail")) }
             .setContentIntent(open)
