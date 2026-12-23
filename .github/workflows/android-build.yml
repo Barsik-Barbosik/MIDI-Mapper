@@ -6,6 +6,10 @@ on:
   pull_request:
     branches: [ "master" ]
 
+# lets the built-in token create the release and upload the APKs
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -58,7 +62,7 @@ jobs:
           draft: false
           prerelease: true
         env:
-          GITHUB_TOKEN: ${{ secrets.REPO_PAT }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       # Upload the APK to the GitHub release
       - name: Upload APK to Release
@@ -69,7 +73,7 @@ jobs:
           asset_name: MIDI-Squirrel.apk
           asset_content_type: application/vnd.android.package-archive
         env:
-          GITHUB_TOKEN: ${{ secrets.REPO_PAT }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Upload Android 5 APK to Release
         uses: actions/upload-release-asset@v1
@@ -79,4 +83,4 @@ jobs:
           asset_name: MIDI-Squirrel-Android5.apk
           asset_content_type: application/vnd.android.package-archive
         env:
-          GITHUB_TOKEN: ${{ secrets.REPO_PAT }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
