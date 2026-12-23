@@ -2,7 +2,7 @@ package barsikbarbosik.midimapper.ui.screens
 
 import barsikbarbosik.midimapper.ui.controls.IconLabel
 import androidx.compose.material.icons.filled.RestartAlt
-import android.media.midi.MidiDeviceInfo
+import barsikbarbosik.midimapper.BridgeDevice
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -42,13 +42,11 @@ import barsikbarbosik.midimapper.ui.hint
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DevicesScreen(
-    devices: List<MidiDeviceInfo>,
+    devices: List<BridgeDevice>,
     filters: Map<String, DeviceFilter>,
     onFilterChange: (String, DeviceFilter) -> Unit
 ) {
-    val connected = devices.map {
-        it.properties.getString(MidiDeviceInfo.PROPERTY_NAME) ?: "MIDI device ${it.id}"
-    }.distinctBy { pickLabel(it) }
+    val connected = devices.map { it.name }.distinctBy { pickLabel(it) }
     val offline = filters.keys.filter { key -> connected.none { pickLabel(it) == pickLabel(key) } }
     val all = connected.map { it to true } + offline.map { it to false }
 

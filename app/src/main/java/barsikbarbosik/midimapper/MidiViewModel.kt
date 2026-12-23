@@ -1,12 +1,6 @@
 package barsikbarbosik.midimapper
 
 import android.content.Context
-import android.media.midi.MidiDevice
-import android.media.midi.MidiDeviceInfo
-import android.media.midi.MidiInputPort
-import android.media.midi.MidiManager
-import android.media.midi.MidiOutputPort
-import android.media.midi.MidiReceiver
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
@@ -103,7 +97,7 @@ class MidiViewModel private constructor(private val context: Context) {
         if (Looper.myLooper() == midiThread.looper) block() else midiHandler.post(block)
     }
     private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-    private val midiManager = context.getSystemService(Context.MIDI_SERVICE) as MidiManager
+    private val backend: MidiBackend = AndroidMidiBackend(context, midiHandler)
     private val powerManager = context.getSystemService(Context.POWER_SERVICE) as PowerManager
     // not SCREEN_DIM: the screen may stay off (headless); only the CPU must stay awake
     private val wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MidiMapper::MidiWakeLock")
@@ -117,8 +111,8 @@ class MidiViewModel private constructor(private val context: Context) {
     private var syncJob: Job? = null
     private var autoAttempts = 0
 
-    private val _devices = MutableStateFlow<List<MidiDeviceInfo>>(emptyList())
-    val devices: StateFlow<List<MidiDeviceInfo>> = _devices.asStateFlow()
+    private val _devices = MutableStateFlow<List<BridgeDevice>>(emptyList())
+    val devices: StateFlow<List<BridgeDevice>> = _devices.asStateFlow()
 
     private val _selectedSourceName = MutableStateFlow<String?>(null) // null = any connected device
     val selectedSourceName: StateFlow<String?> = _selectedSourceName.asStateFlow()
@@ -197,22 +191,17 @@ class MidiViewModel private constructor(private val context: Context) {
     // ---- bridge session (MIDI thread only) ----
 
     /** One opened MIDI device taking part in the bridge. */
-    private class Endpoint(val info: MidiDeviceInfo, val device: MidiDevice, val name: String) {
+    private class Endpoint(val info: BridgeDevice, val link: MidiLink) {
         val id get() = info.id
-        var output: MidiOutputPort? = null // the device's MIDI out: we listen to it
-        var input: MidiInputPort? = null   // the device's MIDI in: we send to it
+        val name get() = info.name
         val readyAt = SystemClock.uptimeMillis() + SETTLE_MS
         val echoGuard = EchoGuard(ECHO_WINDOW_MS, ECHO_HISTORY)
         var filter = DeviceFilter() // cached from deviceFilters (MIDI thread reads it per message)
 
-        fun close() {
-            output?.close()
-            input?.close()
-            device.close() // also releases the USB connection
-        }
+        fun close() = link.close()
     }
 
-    private val endpoints = LinkedHashMap<Int, Endpoint>() // by MidiDeviceInfo id
+    private val endpoints = LinkedHashMap<Int, Endpoint>() // by BridgeDevice id
 
     /** Notes / sustain held on receivers per sender, released when the sender leaves (see [HeldNotes]). */
     private val held = HeldNotes()
@@ -224,21 +213,14 @@ class MidiViewModel private constructor(private val context: Context) {
     private val sessionTarget get() = roles.targetPick
     private val isHub get() = roles.isHub
 
-    private fun deviceName(info: MidiDeviceInfo): String =
-        info.properties.getString(MidiDeviceInfo.PROPERTY_NAME) ?: "MIDI device ${info.id}"
+    // "Any" means real hardware: never virtual ports published by other apps
+    private fun isSource(info: BridgeDevice) = roles.isSource(info.name, info.isHardware)
+    private fun isTarget(info: BridgeDevice) = roles.isTarget(info.name, info.isHardware)
 
-    /** "Any" means real hardware: never virtual ports published by other apps. */
-    private fun isHardware(info: MidiDeviceInfo) =
-        info.type == MidiDeviceInfo.TYPE_USB || info.type == MidiDeviceInfo.TYPE_BLUETOOTH
-
-    private fun isSource(info: MidiDeviceInfo) = roles.isSource(deviceName(info), isHardware(info))
-    private fun isTarget(info: MidiDeviceInfo) = roles.isTarget(deviceName(info), isHardware(info))
-
-    private fun receiverFor(id: Int) = object : MidiReceiver() {
-        override fun onSend(msg: ByteArray, offset: Int, count: Int, timestamp: Long) {
-            val bytes = msg.copyOfRange(offset, offset + count)
-            midiHandler.post { onMidi(id, bytes, timestamp) } // MIDI thread, in arrival order
-        }
+    /** Frames a device's raw bytes (on the transport's thread) and hands each message to the MIDI thread. */
+    private fun framerFor(id: Int) = MidiFrameParser { msg, offset, count, timestamp ->
+        val bytes = msg.copyOfRange(offset, offset + count)
+        midiHandler.post { onMidi(id, bytes, timestamp) } // in arrival order
     }
 
     private fun onMidi(fromId: Int, bytes: ByteArray, timestamp: Long) {
@@ -310,12 +292,12 @@ class MidiViewModel private constructor(private val context: Context) {
 
     /** [force]: ignore the receive filter (panic, note-off releases: never leave a note hanging). */
     private fun send(ep: Endpoint, msg: ByteArray, timestamp: Long, fromId: Int = -1, force: Boolean = false) {
-        val input = ep.input ?: return
+        if (!ep.link.canSend) return
         if (!force && !ep.filter.receive) return
         ep.echoGuard.recordSent(msg, SystemClock.uptimeMillis())
         if (fromId >= 0) held.track(fromId, ep.id, msg)
         try {
-            if (timestamp > 0) input.send(msg, 0, msg.size, timestamp) else input.send(msg, 0, msg.size)
+            ep.link.send(msg, timestamp)
         } catch (e: java.io.IOException) {
             e.printStackTrace()
         }
@@ -345,7 +327,7 @@ class MidiViewModel private constructor(private val context: Context) {
         held.clear()
         val burst = panicBurst()
         for (ep in endpoints.values) send(ep, burst, 0, force = true)
-        val receivers = endpoints.count { it.value.input != null }
+        val receivers = endpoints.count { it.value.link.canSend }
         _panicSent.value = SystemClock.uptimeMillis() to receivers
         logLines.addLast("Panic: all notes off sent to $receivers device${if (receivers == 1) "" else "s"}")
         while (logLines.size > LOG_LINES) logLines.removeFirst()
@@ -414,24 +396,23 @@ class MidiViewModel private constructor(private val context: Context) {
     }
 
     init {
-        _devices.value = midiManager.devices.toList()
+        _devices.value = backend.devices()
 
-        midiManager.registerDeviceCallback(object : MidiManager.DeviceCallback() {
-            override fun onDeviceAdded(device: MidiDeviceInfo) {
-                _devices.value = midiManager.devices.toList()
+        backend.watch(
+            onAdded = {
+                _devices.value = backend.devices()
                 autoAttempts = 0
                 if (sessionActive) scheduleSync() else scheduleAutoConnect()
                 refreshStatus()
-            }
-
-            override fun onDeviceRemoved(device: MidiDeviceInfo) {
-                _devices.value = midiManager.devices.toList()
+            },
+            onRemoved = { device ->
+                _devices.value = backend.devices()
                 // only this device drops out: the session keeps running and takes it back when replugged
                 forgetEndpoint(device.id) // note-offs for what it was playing on the others
                 endpoints.remove(device.id)?.close()
                 refreshStatus()
             }
-        }, midiHandler)
+        )
 
         loadMidiConfig(prefs.getString(PREF_CONFIG, null) ?: "Default.json")
 
@@ -460,10 +441,6 @@ class MidiViewModel private constructor(private val context: Context) {
             syncEndpoints()
         }
     }
-
-    /** USB device names carry a per-plug counter ("... Series#645 MIDI 1.0"): drop it so a replugged device matches. */
-    private fun stableName(info: MidiDeviceInfo): String = stableName(deviceName(info))
-
 
     fun selectSource(name: String?) { _selectedSourceName.value = name }
 
@@ -515,7 +492,7 @@ class MidiViewModel private constructor(private val context: Context) {
     /** Opens every device that has a role in the session and isn't open yet; drops the ones that are gone. */
     private fun syncEndpoints() {
         if (!sessionActive) return
-        val live = midiManager.devices.toList()
+        val live = backend.devices()
         _devices.value = live
         val liveIds = live.map { it.id }.toSet()
         endpoints.keys.filter { it !in liveIds }.forEach { forgetEndpoint(it); endpoints.remove(it)?.close() }
@@ -526,31 +503,25 @@ class MidiViewModel private constructor(private val context: Context) {
         refreshStatus()
     }
 
-    private fun open(info: MidiDeviceInfo) {
+    private fun open(info: BridgeDevice) {
         opening += info.id
         val s = session
         try {
-            midiManager.openDevice(info, { device ->
+            backend.open(info) { link ->
                 opening -= info.id
-                if (device == null) { openFailed(info, s); return@openDevice }
-                if (s != session || !sessionActive) { device.close(); return@openDevice }
-                val ep = Endpoint(info, device, deviceName(info))
+                if (link == null) { openFailed(info, s); return@open }
+                if (s != session || !sessionActive) { link.close(); return@open }
+                val ep = Endpoint(info, link)
                 ep.filter = filterFor(ep.name)
-                info.ports.firstOrNull { it.type == MidiDeviceInfo.PortInfo.TYPE_OUTPUT }?.let { port ->
-                    ep.output = device.openOutputPort(port.portNumber)
-                    ep.output?.connect(MidiFramer(receiverFor(info.id)))
-                }
-                info.ports.firstOrNull { it.type == MidiDeviceInfo.PortInfo.TYPE_INPUT }?.let { port ->
-                    ep.input = device.openInputPort(port.portNumber)
-                }
+                link.start(framerFor(info.id)::feed)
                 endpoints[info.id] = ep
                 _connectionError.value = null
                 refreshStatus()
-                if (_resendControls.value && ep.input != null && isTarget(info)) {
+                if (_resendControls.value && link.canSend && isTarget(info)) {
                     // after the settle time: a device that was just plugged in may not listen yet
                     midiHandler.postDelayed({ sendControlState(ep, s) }, SETTLE_MS)
                 }
-            }, midiHandler)
+            }
         } catch (e: Exception) {
             e.printStackTrace()
             opening -= info.id
@@ -574,9 +545,9 @@ class MidiViewModel private constructor(private val context: Context) {
     }
 
     /** A device failed to open (busy / just replugged): try again a bit later, a limited number of times. */
-    private fun openFailed(info: MidiDeviceInfo, s: Int) {
+    private fun openFailed(info: BridgeDevice, s: Int) {
         if (s != session) return
-        _connectionError.value = "Could not open ${label(deviceName(info))}"
+        _connectionError.value = "Could not open ${label(info.name)}"
         if (autoAttempts < MAX_AUTO_ATTEMPTS) {
             autoAttempts++
             scheduleSync(3000)
@@ -856,9 +827,9 @@ class MidiViewModel private constructor(private val context: Context) {
             val sources = endpoints.values.filter { isSource(it.info) }
             val targets = endpoints.values.filter { isTarget(it.info) }
             val routable = if (isHub) endpoints.size >= 2 else sources.isNotEmpty() && targets.isNotEmpty()
-            val live = midiManager.devices
+            val live = backend.devices()
             val missing = listOfNotNull(sessionSource, sessionTarget).distinct()
-                .filter { pick -> live.none { stableName(it) == stableName(pick) } }
+                .filter { pick -> live.none { stableName(it.name) == stableName(pick) } }
 
             fun side(pick: String?, eps: List<Endpoint>) =
                 pick?.let { label(it) } ?: eps.singleOrNull()?.let { label(it.name) } ?: "${eps.size} devices"

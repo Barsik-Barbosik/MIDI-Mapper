@@ -2,7 +2,7 @@ package barsikbarbosik.midimapper.ui.screens
 
 import androidx.compose.foundation.background
 import android.content.Intent
-import android.media.midi.MidiDeviceInfo
+import barsikbarbosik.midimapper.BridgeDevice
 import android.net.Uri
 import android.provider.Settings
 import androidx.compose.foundation.border
@@ -78,7 +78,7 @@ fun routeLabel(source: String?, target: String?): String =
  */
 @Composable
 fun MainScreen(
-    devices: List<MidiDeviceInfo>,
+    devices: List<BridgeDevice>,
     selectedSourceName: String?,
     selectedTargetName: String?,
     onSelectSource: (String?) -> Unit,
@@ -139,7 +139,7 @@ fun MainScreen(
 
 @Composable
 private fun BridgeControls(
-    devices: List<MidiDeviceInfo>,
+    devices: List<BridgeDevice>,
     selectedSourceName: String?,
     selectedTargetName: String?,
     onSelectSource: (String?) -> Unit,
@@ -157,7 +157,7 @@ private fun BridgeControls(
 ) {
     // a bridge session is running (maybe still waiting for devices): picks are locked, the button disconnects
     val isConnected = bridgeStatus.active
-    val deviceNames = devices.map { it.properties.getString(MidiDeviceInfo.PROPERTY_NAME) ?: "MIDI device ${it.id}" }
+    val deviceNames = devices.map { it.name }
     // first entry = null = any connected device
     val pickItems = { listOf(MidiViewModel.ANY_DEVICE) + deviceNames.map { pickLabel(it) } }
     fun pickName(index: Int): String? = if (index == 0) null else deviceNames.getOrNull(index - 1)

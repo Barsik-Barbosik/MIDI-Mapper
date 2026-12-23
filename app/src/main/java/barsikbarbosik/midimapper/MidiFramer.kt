@@ -1,22 +1,7 @@
 package barsikbarbosik.midimapper
 
-import android.media.midi.MidiReceiver
-
 /**
- * Re-frames a device's raw byte stream into complete MIDI messages (status byte first) for [receiver].
- * The framing itself is [MidiFrameParser], plain Kotlin so it can be unit tested without Android.
- */
-class MidiFramer(private val receiver: MidiReceiver) : MidiReceiver() {
-    private val parser = MidiFrameParser { msg, offset, count, timestamp ->
-        receiver.send(msg, offset, count, timestamp)
-    }
-
-    override fun onSend(msg: ByteArray, offset: Int, count: Int, timestamp: Long) =
-        parser.feed(msg, offset, count, timestamp)
-}
-
-/**
- * MIDI byte-stream framer: running status, realtime bytes (F8..FF, passed on at once, also in the middle of
+ * MIDI byte-stream framer (one per opened device): running status, realtime bytes (F8..FF, passed on at once, also in the middle of
  * another message), SysEx collected until F7, system common messages (which cancel running status).
  * [emit] gets each complete message; its array may be reused after the call, so copy it if kept.
  */
