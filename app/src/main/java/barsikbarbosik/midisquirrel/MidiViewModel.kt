@@ -35,7 +35,8 @@ data class BridgeStatus(
     val headline: String = "Not connected",
     val detail: String? = null,
     val problem: Boolean = false, // detail is an error
-    val active: Boolean = false   // a bridge session is running (Disconnect stops it), even while waiting for devices
+    val active: Boolean = false,  // a bridge session is running (Disconnect stops it), even while waiting for devices
+    val monitoring: Boolean = false // a hub with one device: nothing to bridge to, its messages are still logged
 )
 
 /** Message counters per direction (source → target, target → source); the UI blinks on every change. */
@@ -866,6 +867,10 @@ class MidiViewModel private constructor(private val context: Context) {
                 error != null -> BridgeStatus(
                     BridgeState.WAITING, "Retrying $autoAttempts/$MAX_AUTO_ATTEMPTS\u2026", error,
                     problem = true, active = true
+                )
+                isHub && endpoints.size == 1 -> BridgeStatus(
+                    BridgeState.WAITING, "Monitoring ${label(endpoints.values.single().name)}",
+                    "Plug in a second device to bridge.", active = true, monitoring = true
                 )
                 isHub -> BridgeStatus(
                     BridgeState.WAITING, "Waiting for MIDI devices\u2026",

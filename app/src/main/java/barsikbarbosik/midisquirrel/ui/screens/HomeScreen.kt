@@ -332,6 +332,7 @@ private fun MidiMonitor(
             val fitting = maxOf(1, (maxHeight / lineHeight).toInt())
             val placeholder = when {
                 !status.active -> "Not connected. Press Connect to start the bridge."
+                status.monitoring -> "Play or move a control: messages show up here."
                 status.state != BridgeState.CONNECTED -> "Waiting for the devices\u2026"
                 else -> "Connected. Play or move a control: messages show up here."
             }

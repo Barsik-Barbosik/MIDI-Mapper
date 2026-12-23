@@ -12,6 +12,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -35,7 +36,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import barsikbarbosik.midisquirrel.ui.Destination
@@ -91,6 +96,7 @@ class MainActivity : ComponentActivity() {
         if (isFinishing && !viewModel.autoConnect.value) viewModel.shutdown()
     }
 
+    @OptIn(ExperimentalComposeUiApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         checkUsbAttach(intent)
@@ -200,7 +206,17 @@ class MainActivity : ComponentActivity() {
                         ) { innerPadding ->
                             Row(Modifier.padding(innerPadding).fillMaxSize()) {
                                 if (wide) NavRail(current, onNavigate, panicVisible = bridgeStatus.active, onPanic = { viewModel.panic() })
-                                Column(Modifier.weight(1f).fillMaxHeight()) {
+                                // Up/Down stop at the first and last item of a page instead of jumping to the
+                                // rail (Left goes there). Narrow screens need Down to reach the bottom bar.
+                                val keepVertical = if (!wide) Modifier else Modifier
+                                    .focusProperties {
+                                        exit = {
+                                            if (it == FocusDirection.Up || it == FocusDirection.Down) FocusRequester.Cancel
+                                            else FocusRequester.Default
+                                        }
+                                    }
+                                    .focusGroup()
+                                Column(Modifier.weight(1f).fillMaxHeight().then(keepVertical)) {
                                     StatusStrip(
                                         title = title,
                                         status = bridgeStatus,
