@@ -2,6 +2,18 @@
 
 Versions are `1.0.<number of commits>`, as shown at the bottom of Setup. Newest first.
 
+## Unreleased
+
+### Changed
+- On a phone a new config starts with a 4×5 grid.
+- The Panic button is always shown: in the left rail, or in the bottom bar in portrait. A phone on its side
+  gets a more compact rail.
+- On a phone, Home shows the squirrel instead of the app name.
+
+### Fixed
+- In portrait the MIDI monitor fills the rest of the Home screen.
+- In portrait the bottom bar highlights the whole tile, like the left rail.
+
 ## 1.0.63 (2026-12-23)
 
 ### Added

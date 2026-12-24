@@ -34,12 +34,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
@@ -123,14 +125,21 @@ fun MainScreen(
                 )
             }
         } else {
+            // a scrolling column can't use weight: the monitor gets what the controls leave of the screen
+            val screenHeight = maxHeight
+            var controlsHeight by remember { mutableIntStateOf(0) }
+            val left = screenHeight - with(LocalDensity.current) { controlsHeight.toDp() } - 32.dp // padding, gap
             Column(
                 Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                controls()
+                Column(
+                    Modifier.onSizeChanged { controlsHeight = it.height },
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) { controls() }
                 MidiMonitor(
                     bridgeStatus, selectedSourceName, selectedTargetName, receivedMidiMessages,
-                    Modifier.fillMaxWidth().height(220.dp)
+                    Modifier.fillMaxWidth().height(maxOf(220.dp, left))
                 )
             }
         }

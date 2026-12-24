@@ -51,6 +51,7 @@ import barsikbarbosik.midisquirrel.ui.LocalNotify
 import barsikbarbosik.midisquirrel.ui.NavBar
 import barsikbarbosik.midisquirrel.ui.NavRail
 import barsikbarbosik.midisquirrel.ui.StatusStrip
+import barsikbarbosik.midisquirrel.ui.railHasSquirrel
 import barsikbarbosik.midisquirrel.ui.controls.ConfirmDialog
 import barsikbarbosik.midisquirrel.ui.screens.TWO_PANE_MIN_WIDTH
 import barsikbarbosik.midisquirrel.ui.theme.MidiSquirrelTheme
@@ -194,7 +195,8 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(panicSent) {
                     val sent = panicSent ?: return@LaunchedEffect
                     if (SystemClock.uptimeMillis() - sent.first > 2000) return@LaunchedEffect // old press
-                    notify("Panic: all notes off sent to ${sent.second} device${if (sent.second == 1) "" else "s"} \u2713")
+                    notify(if (sent.second == 0) "Panic: no device is connected, nothing sent"
+                        else "Panic: all notes off sent to ${sent.second} device${if (sent.second == 1) "" else "s"} \u2713")
                 }
 
                 CompositionLocalProvider(LocalHint provides hint, LocalNotify provides notify) {
@@ -202,10 +204,10 @@ class MainActivity : ComponentActivity() {
                         val wide = maxWidth >= TWO_PANE_MIN_WIDTH
                         Scaffold(
                             modifier = Modifier.fillMaxSize(),
-                            bottomBar = { if (!wide) NavBar(current, onNavigate) }
+                            bottomBar = { if (!wide) NavBar(current, onNavigate, onPanic = { viewModel.panic() }) }
                         ) { innerPadding ->
                             Row(Modifier.padding(innerPadding).fillMaxSize()) {
-                                if (wide) NavRail(current, onNavigate, panicVisible = bridgeStatus.active, onPanic = { viewModel.panic() })
+                                if (wide) NavRail(current, onNavigate, onPanic = { viewModel.panic() })
                                 // Up/Down stop at the first and last item of a page instead of jumping to the
                                 // rail (Left goes there). Narrow screens need Down to reach the bottom bar.
                                 val keepVertical = if (!wide) Modifier else Modifier
@@ -222,8 +224,7 @@ class MainActivity : ComponentActivity() {
                                         status = bridgeStatus,
                                         traffic = traffic,
                                         reverseRouting = reverseRouting,
-                                        onPanic = { viewModel.panic() },
-                                        showPanic = !wide
+                                        squirrel = current == Destination.HOME && !railHasSquirrel(wide)
                                     )
                                     Box(Modifier.fillMaxWidth().weight(1f)) {
                                         AppNavigation(

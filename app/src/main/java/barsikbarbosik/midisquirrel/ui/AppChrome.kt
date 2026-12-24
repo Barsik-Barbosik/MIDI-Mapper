@@ -2,6 +2,8 @@ package barsikbarbosik.midisquirrel.ui
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material3.NavigationBarDefaults
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.foundation.background
@@ -16,7 +18,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -34,13 +35,8 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material.icons.filled.VolumeOff
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -64,12 +60,13 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import barsikbarbosik.midisquirrel.BridgeState
 import barsikbarbosik.midisquirrel.BridgeStatus
 import barsikbarbosik.midisquirrel.MidiTraffic
 import barsikbarbosik.midisquirrel.ui.controls.ActivityLed
-import barsikbarbosik.midisquirrel.ui.controls.focusOutline
 import barsikbarbosik.midisquirrel.ui.theme.MidiGreen
 import barsikbarbosik.midisquirrel.ui.theme.MidiOrange
 
@@ -164,9 +161,16 @@ fun HintLine(state: HintState, modifier: Modifier = Modifier) {
     }
 }
 
+/** A rail lower than this (a phone on its side) has no room for the squirrel. */
+private const val SHORT_RAIL_DP = 460
+
+/** Whether the rail shows the squirrel; where it doesn't, Home shows it in place of the title. */
+@Composable
+fun railHasSquirrel(wide: Boolean): Boolean = wide && LocalConfiguration.current.screenHeightDp >= SHORT_RAIL_DP
+
 /**
- * Status on every screen: title, bridge state (dot, headline, detail), activity LEDs and Panic while a bridge
- * session runs. Replaces the old Home status card.
+ * Status on every screen: title (or the squirrel), bridge state (dot, headline, detail) and activity LEDs.
+ * Panic is in the rail or the bottom bar.
  */
 @Composable
 fun StatusStrip(
@@ -174,10 +178,8 @@ fun StatusStrip(
     status: BridgeStatus,
     traffic: MidiTraffic,
     reverseRouting: Boolean,
-    onPanic: () -> Unit,
     modifier: Modifier = Modifier,
-    /** false where the rail has its own Panic (a remote can't reach a button up here from every screen) */
-    showPanic: Boolean = true
+    squirrel: Boolean = false
 ) {
     val dotColor = when {
         status.problem -> MaterialTheme.colorScheme.error
@@ -190,13 +192,15 @@ fun StatusStrip(
             modifier = Modifier.heightIn(min = 44.dp).padding(horizontal = 12.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
+            if (squirrel) Image(
+                painterResource(R.drawable.ic_squirrel), contentDescription = title,
+                modifier = Modifier.size(48.dp, 40.dp)
+            ) else Text(
                 title,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(0.35f, fill = false)
+                overflow = TextOverflow.Ellipsis
             )
             Spacer(Modifier.size(16.dp))
             Box(Modifier.size(12.dp).background(dotColor, CircleShape))
@@ -208,7 +212,7 @@ fun StatusStrip(
                     Text(
                         status.detail,
                         style = MaterialTheme.typography.bodySmall,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         color = if (status.problem) MaterialTheme.colorScheme.error
                         else MaterialTheme.colorScheme.onSurfaceVariant
@@ -221,20 +225,6 @@ fun StatusStrip(
                 if (reverseRouting) {
                     Spacer(Modifier.size(8.dp))
                     ActivityLed("T\u2192S", traffic.reverse)
-                }
-            }
-            if (status.active && showPanic) {
-                Spacer(Modifier.size(12.dp))
-                OutlinedButton(
-                    onClick = onPanic,
-                    modifier = Modifier.height(36.dp).focusOutline().hint(
-                        "Panic: sends sustain off, All Sound Off and All Notes Off on all 16 channels to every device."
-                    ),
-                    contentPadding = PaddingValues(horizontal = 12.dp)
-                ) {
-                    Icon(Icons.Filled.VolumeOff, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.size(ButtonDefaults.IconSpacing))
-                    Text("Panic")
                 }
             }
         }
@@ -251,32 +241,35 @@ enum class Destination(val label: String, val icon: ImageVector, val hint: Strin
 
 /** Landscape / TV: a rail on the left, always reachable with LEFT from the screen. */
 @Composable
-fun NavRail(current: Destination?, onNavigate: (Destination) -> Unit, panicVisible: Boolean, onPanic: () -> Unit) {
+fun NavRail(current: Destination?, onNavigate: (Destination) -> Unit, onPanic: () -> Unit) {
+    // a phone on its side is too low for the squirrel and full-height tiles: Panic must still fit below them
+    val short = !railHasSquirrel(wide = true)
+    val tilePadding = if (short) 4.dp else 10.dp
     Column(
         modifier = Modifier
             .fillMaxHeight()
             .width(88.dp)
             .background(MaterialTheme.colorScheme.primary)
-            .padding(horizontal = 8.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+            .padding(horizontal = 8.dp, vertical = if (short) 4.dp else 8.dp),
+        verticalArrangement = Arrangement.spacedBy(if (short) 2.dp else 8.dp)
     ) {
-        Image(
+        if (!short) Image(
             painterResource(R.drawable.ic_squirrel), contentDescription = null,
             // the whole width of the rail, past its padding, so the cable reaches the edge
             modifier = Modifier.align(Alignment.CenterHorizontally).requiredSize(88.dp, 73.dp)
         )
         Destination.entries.forEach { d ->
-            RailTile(d.icon, d.label, selected = d == current, onClick = { onNavigate(d) }, modifier = Modifier.hint(d.hint))
+            RailTile(d.icon, d.label, selected = d == current, onClick = { onNavigate(d) }, modifier = Modifier.hint(d.hint),
+                verticalPadding = tilePadding)
         }
-        // Panic at the bottom of the rail while a bridge session runs: UP/DOWN in the rail always reaches it
-        if (panicVisible) {
-            Spacer(Modifier.weight(1f))
-            RailTile(
-                Icons.Filled.VolumeOff, "Panic", selected = false, onClick = onPanic,
-                modifier = Modifier.hint("Panic: sends sustain off, All Sound Off and All Notes Off on all 16 channels to every device."),
-                tint = Color(0xFFFFD8CC)
-            )
-        }
+        // Panic at the bottom of the rail: UP/DOWN in the rail always reaches it
+        Spacer(Modifier.weight(1f))
+        RailTile(
+            Icons.Filled.VolumeOff, "Panic", selected = false, onClick = onPanic,
+            modifier = Modifier.hint("Panic: sends sustain off, All Sound Off and All Notes Off on all 16 channels to every device."),
+            tint = Color(0xFFFFD8CC),
+            verticalPadding = tilePadding
+        )
     }
 }
 
@@ -291,7 +284,8 @@ private fun RailTile(
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    tint: Color = Color.White
+    tint: Color = Color.White,
+    verticalPadding: Dp = 10.dp
 ) {
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(12.dp)
@@ -310,7 +304,7 @@ private fun RailTile(
             )
             .focusRing(selected && focused, shape, color = MidiGreenDark, width = 3.dp)
             .clickable(role = Role.Tab, onClick = onClick)
-            .padding(vertical = 10.dp),
+            .padding(vertical = verticalPadding),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Icon(icon, contentDescription = null, tint = content)
@@ -324,24 +318,27 @@ private fun RailTile(
     }
 }
 
-/** Portrait / phone: the same destinations as a bottom bar. */
+/** Portrait / phone: the same destinations and Panic as a bottom bar, with the rail's tiles. */
 @Composable
-fun NavBar(current: Destination?, onNavigate: (Destination) -> Unit) {
-    NavigationBar(containerColor = MaterialTheme.colorScheme.primary, contentColor = Color.White) {
+fun NavBar(current: Destination?, onNavigate: (Destination) -> Unit, onPanic: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.primary)
+            .windowInsetsPadding(NavigationBarDefaults.windowInsets)
+            .padding(horizontal = 4.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
         Destination.entries.forEach { d ->
-            NavigationBarItem(
-                selected = d == current,
-                onClick = { onNavigate(d) },
-                icon = { Icon(d.icon, contentDescription = null) },
-                label = { Text(d.label) },
-                modifier = Modifier.focusOutline(RoundedCornerShape(12.dp), color = Color.White, width = 3.dp),
-                colors = NavigationBarItemDefaults.colors(
-                    selectedIconColor = MaterialTheme.colorScheme.primary,
-                    selectedTextColor = Color.White,
-                    indicatorColor = Color.White,
-                    unselectedIconColor = Color.White.copy(alpha = 0.85f),
-                    unselectedTextColor = Color.White.copy(alpha = 0.85f)
-                )
+            Box(Modifier.weight(1f)) {
+                RailTile(d.icon, d.label, selected = d == current, onClick = { onNavigate(d) }, modifier = Modifier.hint(d.hint))
+            }
+        }
+        Box(Modifier.weight(1f)) {
+            RailTile(
+                Icons.Filled.VolumeOff, "Panic", selected = false, onClick = onPanic,
+                modifier = Modifier.hint("Panic: sends sustain off, All Sound Off and All Notes Off on all 16 channels to every device."),
+                tint = Color(0xFFFFD8CC)
             )
         }
     }

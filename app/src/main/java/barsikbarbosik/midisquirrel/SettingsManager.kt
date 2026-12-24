@@ -61,26 +61,32 @@ object SettingsManager {
         return if (file.exists()) {
             val json = file.readText()
             if (json.isEmpty()) {
-                return defaultConfig(fileName.removeSuffix(".json"))
+                return defaultConfig(context, fileName.removeSuffix(".json"))
             }
             try {
                 PageLayout.normalize(Json.decodeFromString<MidiConfig>(json))
             } catch (e: SerializationException) {
                 e.printStackTrace()
-                defaultConfig(fileName.removeSuffix(".json"))
+                defaultConfig(context, fileName.removeSuffix(".json"))
             }
         } else {
-            defaultConfig(fileName.removeSuffix(".json"))
+            defaultConfig(context, fileName.removeSuffix(".json"))
         }
     }
 
     fun getAvailableConfigs(context: Context): List<String> =
         configFiles(getConfigsDirectory(context)).map { it.second }.distinct()
 
-    private fun defaultConfig(configName: String): MidiConfig {
+    private fun defaultConfig(context: Context, configName: String): MidiConfig {
+        // a phone's grid is tall and narrow; TV boxes start at 540 dp and keep the wide one
+        val phone = context.resources.configuration.smallestScreenWidthDp < PHONE_BELOW_WIDTH_DP
+        val columns = if (phone) PHONE_COLUMNS else DEFAULT_COLUMNS
+        val rows = if (phone) PHONE_ROWS else DEFAULT_ROWS
         return MidiConfig(
             configName = configName,
-            pages = listOf(defaultControlPage(1))
+            pages = listOf(defaultControlPage(1, columns, rows)),
+            columns = columns,
+            rows = rows
         )
     }
 }

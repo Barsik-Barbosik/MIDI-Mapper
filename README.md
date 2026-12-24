@@ -20,7 +20,7 @@ Android app that works as a MIDI host and bridge. It listens to MIDI controllers
 *   **Low latency:** MIDI is routed on its own high-priority thread, never through the UI.
 
 ### Controls: CC to SysEx
-*   **Pages of on-screen controls** on a grid (8 × 3 to start with; set columns and rows in **Setup**). A new page has 8 knobs; add, move, duplicate and delete controls, leaving empty cells to group them. Add, rename, reorder and delete pages.
+*   **Pages of on-screen controls** on a grid (8 × 3 to start with, 4 × 5 on a phone; set columns and rows in **Setup**). A new page has 8 knobs; add, move, duplicate and delete controls, leaving empty cells to group them. Add, rename, reorder and delete pages.
 *   **Control types:** each control can be a **knob**, a **slider**, a **toggle switch**, a **button**, a **select box** (the chosen option, OK opens the list) or a **select list** (the options shown in the cell). Choose the type in the control's settings.
 *   **MIDI learn:** move a control on your controller to map it; the CC and its MIDI channel are learned.
 *   **CC to SysEx:** a mapped CC moves its control and sends the control's SysEx instead of the CC. A control without SysEx lets the CC pass through.
@@ -43,7 +43,7 @@ Android app that works as a MIDI host and bridge. It listens to MIDI controllers
 *   **Open the app after boot** (optional), e.g. to see the status on a TV.
 *   **TV remote friendly:** everything works with the D-pad and OK. On control pages, CH+/CH−, Page Up/Down, L1/R1 or media next/previous switch pages.
 *   **Status at a glance:** a status strip with activity lights on every screen, mirrored in the notification.
-*   **Made for a TV screen:** every screen fits a 720p TV without scrolling: navigation on the left (Home, Controls, Devices, Setup, and Panic while the bridge runs), a live MIDI monitor on Home, and a help line at the bottom that explains whatever is selected.
+*   **Made for a TV screen:** every screen fits a 720p TV without scrolling: navigation on the left (Home, Controls, Devices, Setup, and Panic), a live MIDI monitor on Home, and a help line at the bottom that explains whatever is selected.
 
 ## Status
 

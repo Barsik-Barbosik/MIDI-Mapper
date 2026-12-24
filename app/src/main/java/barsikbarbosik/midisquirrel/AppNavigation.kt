@@ -77,6 +77,10 @@ data class ControlPage(
 const val CONTROLS_PER_PAGE = 8
 const val DEFAULT_COLUMNS = 8
 const val DEFAULT_ROWS = 3
+/** The grid a new config starts with on a phone (smallest screen width under [PHONE_BELOW_WIDTH_DP]). */
+const val PHONE_COLUMNS = 4
+const val PHONE_ROWS = 5
+const val PHONE_BELOW_WIDTH_DP = 480
 
 /** Choices a new select box / list starts with. */
 fun defaultOptions() = List(3) { SelectOption("Option ${it + 1}", it) }
